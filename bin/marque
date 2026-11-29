@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""marque: CLI do assistente de voz do Omarchy.
+
+  marque ouvir                     grava um pedido; para sozinho quando você se cala
+  marque parar                     termina a gravação agora
+  marque alternar                  ouvir ou parar, conforme o momento (atalho Super+F11)
+  marque texto "<pedido>"          mesmo fluxo, a partir de texto digitado
+  marque confirmar | cancelar      decide o plano que aguarda confirmação
+  marque fechar                    some com o aviso depois de pronto/erro
+  marque provedor [nome]           mostra ou troca o provedor de IA
+  marque provedores [testar]       lista os provedores; "testar" testa todos e atualiza os modelos
+  marque modelo <provedor> [nome]  escolhe o modelo do provedor (vazio = padrão)
+  marque ocultar <provedor>        esconde ou mostra o provedor no painel
+  marque nome [nome]               lista, liga ou desliga um nome de chamada (Omarchy, Archy, Marque…)
+  marque voz [liga|desliga|alterna] ativação pela palavra "Marque"
+  marque escuta                    laço da ativação por voz (serviço marque-escuta)
+  marque motor                     mantém o provedor de IA carregado (serviço marque-motor)
+  marque consumo [zerar]           tokens gastos por provedor e modelo (zerar recomeça a contagem)
+  marque config                    abre ~/.config/marque/config.json
+  marque status                    estado atual em JSON
+"""
+
+import json
+import sys
+from pathlib import Path
+
+# Sem __pycache__ na pasta do plugin: cada arquivo novo ali faz o shell
+# recarregar o plugin.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from marque import config, pipeline, state  # noqa: E402
+
+COMMANDS = {
+    "ouvir": pipeline.listen, "listen": pipeline.listen,
+    "parar": pipeline.stop, "stop": pipeline.stop,
+    "alternar": pipeline.toggle, "toggle": pipeline.toggle,
+    "confirmar": pipeline.confirm, "confirm": pipeline.confirm,
+    "cancelar": pipeline.cancel, "cancel": pipeline.cancel,
+    "fechar": pipeline.dismiss, "dismiss": pipeline.dismiss,
+    "iniciar": pipeline.init, "init": pipeline.init,
+    "config": pipeline.open_config,
+}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "ajuda"):
+        print(__doc__.strip())
+        return 0
+    command, args = argv[0], argv[1:]
+    if command in COMMANDS:
+        COMMANDS[command]()
+        return 0
+    if command in ("texto", "text"):
+        if not args:
+            print("uso: marque texto \"<pedido>\"", file=sys.stderr)
+            return 2
+        pipeline.text(" ".join(args))
+        return 0
+    if command in ("provedor", "provider"):
+        if not args:
+            print(config.load()["provedor"])
+            return 0
+        try:
+            config.save_provider(args[0])
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        state.refresh()
+        from marque import motor
+        motor.warm_up()
+        return 0
+    if command == "modelo":
+        if len(args) < 1 or args[0] not in config.PROVIDERS:
+            print("uso: marque modelo <provedor> [modelo]  (sem modelo = padrão da CLI)", file=sys.stderr)
+            return 2
+        config.save(f"modelos.{args[0]}", args[1] if len(args) > 1 else "")
+        state.refresh()
+        from marque import motor
+        motor.warm_up()
+        return 0
+    if command == "ocultar":
+        if len(args) < 1 or args[0] not in config.PROVIDERS:
+            print("uso: marque ocultar <provedor>  (alterna mostrar/esconder)", file=sys.stderr)
+            return 2
+        hidden = list(config.load().get("ocultos") or [])
+        hidden = [p for p in hidden if p != args[0]] if args[0] in hidden else hidden + [args[0]]
+        config.save("ocultos", hidden)
+        state.refresh()
+        return 0
+    if command == "nome":
+        if not args:
+            print(", ".join(config.load()["nomes"]))
+            return 0
+        names = list(config.load()["nomes"])
+        lowered = [n.lower() for n in names]
+        if args[0].lower() in lowered:
+            if len(names) > 1:  # sempre sobra pelo menos um nome
+                names.pop(lowered.index(args[0].lower()))
+        else:
+            names.append(args[0])
+        config.save("nomes", names)
+        state.refresh()
+        return 0
+    if command == "provedores":
+        if args[:1] == ["testar"]:
+            results = pipeline.probe()
+        else:
+            results = {p["id"]: p for p in state.providers_view()}
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+        return 0
+    if command == "voz":
+        from marque import escuta
+        action = args[0] if args else "status"
+        if action not in ("liga", "desliga", "alterna", "status"):
+            print("uso: marque voz [liga|desliga|alterna]", file=sys.stderr)
+            return 2
+        active = escuta.service(action) if action != "status" else state.listener_active()
+        print("ligada" if active else "desligada")
+        return 0
+    if command == "motor":
+        from marque import motor
+        motor.serve()
+        return 0
+    if command == "gravar":
+        from marque import gravador
+        return gravador.run()
+    if command == "escuta":
+        from marque import escuta
+        escuta.run()
+        return 0
+    if command == "consumo":
+        from marque import consumo
+        if args[:1] == ["zerar"]:
+            consumo.reset()
+            state.refresh()
+        print(json.dumps(consumo.view(), ensure_ascii=False, indent=2))
+        return 0
+    if command == "status":
+        print(json.dumps(state.read() or {"fase": state.IDLE}, ensure_ascii=False, indent=2))
+        return 0
+    print(f"comando desconhecido: {command}\n\n{__doc__.strip()}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

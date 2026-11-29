@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.andrecards.marque",
+  "name": "Marque",
+  "version": "0.1.0",
+  "author": "andrecards",
+  "license": "MIT",
+  "description": "Voice assistant for Omarchy: hold a key, speak, and it runs the request. Simple commands run locally; the rest goes to the AI provider you pick (Claude, Codex, Gemini, OpenCode) behind a safety guard that blocks root and asks before risky actions.",
+  "tags": ["voice", "assistant", "ai", "hex", "pt-br"],
+  "kinds": ["service", "bar-widget"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Marque",
+    "description": "Voice assistant: click to talk, right-click to pick the AI provider.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

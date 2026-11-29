@@ -1,0 +1,13 @@
+[Unit]
+Description=Marque: ativação por voz (palavra "Marque")
+After=pipewire.service graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -B @MARQUE@ escuta
+Restart=on-failure
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=graphical-session.target
