@@ -1,4 +1,4 @@
-# Marque — voice assistant for Omarchy
+# Omarvox — voice assistant for Omarchy
 
 **English** · [Português (Brasil)](README.pt-BR.md)
 
@@ -19,7 +19,7 @@ by default, Brazilian Portuguese included, more languages are one JSON file each
   install*…), a *Test* button that checks them for real, and history.
 - **Token meter** (󰄨): tokens spent per provider and model, today or in total
   (input, output, cache, requests, and cost in US$ when the provider reports it,
-  as Claude does), with a reset button. Also `marque consumo`.
+  as Claude does), with a reset button. Also `omarvox consumo`.
 - **Settings page** (gear): wake names (default Omarchy; add your own), show or hide
   each provider, and pick each provider's model from a list — no config file needed.
 - **Toast** in the notification corner: one short line (*Thinking with
@@ -45,12 +45,12 @@ right-click / Talk now ─┘            │
   (`claude --tools ""`, `agy --mode plan --sandbox`, `codex --sandbox read-only`,
   `opencode --agent plan`, `omp/pi --no-tools`) and only returns a JSON plan.
   No provider is ever started with `--yolo` or bypassed permissions (tested).
-- **Warm engine** (`marque-motor.service`): the chosen provider is kept loaded
+- **Warm engine** (`omarvox-motor.service`): the chosen provider is kept loaded
   and waiting, so a request skips the CLI start-up. Measured end to end:
   Claude ~3.3 s → ~2.1 s, OpenCode ~6.9 s → ~2.4–4.6 s, Antigravity ~9.5 s → ~4.9 s.
   Claude and Antigravity keep one fresh pre-opened process per request (no
   conversation build-up); OpenCode uses `opencode serve` and its `generate` route.
-- If the chosen provider fails, Marque falls back to the fastest provider that
+- If the chosen provider fails, Omarvox falls back to the fastest provider that
   passed the last test. One that failed the test is skipped at once.
 - When the request is unclear the AI asks back; answer by voice, no wake word needed.
 - **Blocked**: `sudo`, `pkexec`, `su`, `pacman -S/-R`, `yay`, `mkfs`, `dd of=`,
@@ -70,19 +70,19 @@ LM Studio, `omarchy models`).
 ## Install
 
 ```bash
-git clone https://github.com/andrecards/omarchy-marque.git ~/src/omarchy-marque
-~/src/omarchy-marque/instalar.sh     # copies the plugin, adds Super+F11, starts the wake word
+git clone https://github.com/andrecards/omarchy-omarvox.git ~/src/omarchy-omarvox
+~/src/omarchy-omarvox/instalar.sh     # copies the plugin, adds Super+F11, starts the wake word
 ```
 
 `omarchy-restart-shell` after updating `Service.qml` (services don't hot-reload).
 
-## Settings — `~/.config/marque/config.json`
+## Settings — `~/.config/omarvox/config.json`
 
-Open it from the panel (󰒓) or with `marque config`. Every key has a default.
+Open it from the panel (󰒓) or with `omarvox config`. Every key has a default.
 
 | Key | What it does |
 |-----|--------------|
-| `nomes` | Wake names; default `Omarchy`; add your own in Settings or with `marque nome <name>` |
+| `nomes` | Wake names; default `Omarchy`; add your own in Settings or with `omarvox nome <name>` |
 | `ocultos` | Providers hidden from the panel and from fallback |
 | `provedor` | AI provider: `claude`, `antigravity`, `codex`, `gemini`, `opencode`, `omp`, `pi`, `local` |
 | `modelos` | Model per provider (`haiku` and `gemini-3.8-flash-low` by default, the fastest) |
@@ -95,16 +95,16 @@ Open it from the panel (󰒓) or with `marque config`. Every key has a default.
 
 ## CLI
 
-`marque ouvir|parar|alternar` · `marque texto "<request>"` · `marque confirmar|cancelar` ·
-`marque provedor [name]` · `marque provedores [testar]` · `marque modelo <provider> [model]` ·
-`marque ocultar <provider>` · `marque nome [name]` · `marque voz [liga|desliga|alterna]` ·
-`marque consumo [zerar]` · `marque config` · `marque status`
+`omarvox ouvir|parar|alternar` · `omarvox texto "<request>"` · `omarvox confirmar|cancelar` ·
+`omarvox provedor [name]` · `omarvox provedores [testar]` · `omarvox modelo <provider> [model]` ·
+`omarvox ocultar <provider>` · `omarvox nome [name]` · `omarvox voz [liga|desliga|alterna]` ·
+`omarvox consumo [zerar]` · `omarvox config` · `omarvox status`
 
 ## Tests
 
 ```bash
 python3 -B -m unittest discover -s tests
-omarchy plugin validate ~/.config/omarchy/plugins/io.github.andrecards.marque
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.andrecards.omarvox
 ```
 
 ## License

@@ -13,6 +13,8 @@ WAKE_VARIANTS = {
                 "fracas": ["o maki", "omar"]},
     "archy": {"fortes": ["archy", "archie", "arqui", "arky", "arquy"],
               "fracas": ["arte", "arc", "ark", "arque", "arch"]},
+    "omarvox": {"fortes": ["omarvox", "omarvoks", "omarvocs", "omarvóx", "omar vox", "omar vocs"],
+                "fracas": ["omarvo", "omar voz"]},
     "marque": {"fortes": ["marque", "marquê", "marqué", "marquei", "marke", "marki", "marky", "marqui", "marcky"],
                "fracas": ["mark", "marc", "marte", "marthe"]},
 }

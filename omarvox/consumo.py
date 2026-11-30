@@ -8,7 +8,7 @@ os `from_*` abaixo convertem para um formato só:
 `custo` é em US$ e só existe quando o provedor informa (o Claude informa).
 `modelo` é o nome real quando o provedor diz qual modelo respondeu.
 
-Guardado em ~/.local/state/marque/consumo.json: total desde o último "zerar"
+Guardado em ~/.local/state/omarvox/consumo.json: total desde o último "zerar"
 e os últimos 30 dias, por provedor e modelo.
 """
 

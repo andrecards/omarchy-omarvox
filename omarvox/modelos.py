@@ -1,7 +1,7 @@
 """Catálogo de modelos de cada provedor, para escolher no painel.
 
 Lido das próprias CLIs quando possível (agy models, opencode models, servidor
-local) e guardado em ~/.local/state/marque/modelos.json; atualizado quando os
+local) e guardado em ~/.local/state/omarvox/modelos.json; atualizado quando os
 provedores são testados. Vazio na escolha = o padrão da CLI.
 """
 

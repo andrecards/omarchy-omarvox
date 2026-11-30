@@ -2,17 +2,17 @@ import QtQuick
 import Quickshell
 import qs.Commons
 
-// Estado que a CLI `marque` escreve em $XDG_RUNTIME_DIR/marque/state.json.
+// Estado que a CLI `omarvox` escreve em $XDG_RUNTIME_DIR/omarvox/state.json.
 // Lido pela ilha (Service.qml) e pelo ícone da barra (BarWidget.qml); só a
 // CLI escreve, o QML apenas observa e chama a CLI.
 QtObject {
   id: root
 
-  readonly property string cli: String(Qt.resolvedUrl("bin/marque")).replace(/^file:\/\//, "")
-  readonly property string historyFile: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/marque/historico.jsonl"
+  readonly property string cli: String(Qt.resolvedUrl("bin/omarvox")).replace(/^file:\/\//, "")
+  readonly property string historyFile: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarvox/historico.jsonl"
 
   readonly property WatchedFile file: WatchedFile {
-    path: (Quickshell.env("XDG_RUNTIME_DIR") || "") + "/marque/state.json"
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "") + "/omarvox/state.json"
   }
 
   readonly property var data: {

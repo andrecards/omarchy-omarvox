@@ -6,7 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Serviço do Marque: um aviso compacto de uma linha no canto das notificações
+// Serviço do Omarvox: um aviso compacto de uma linha no canto das notificações
 // enquanto ele ouve, pensa ou executa. Clicar expande para os detalhes e os
 // botões (confirmar, responder, cancelar). Uma instância para o shell.
 Item {
@@ -15,17 +15,17 @@ Item {
 
   property var manifest: null
 
-  MarqueState { id: marque }
+  OmarvoxState { id: omarvox }
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  Component.onCompleted: marque.run(["iniciar"])
+  Component.onCompleted: omarvox.run(["iniciar"])
 
-  readonly property string phase: marque.phase
+  readonly property string phase: omarvox.phase
   property real dismissedSeq: -1
   property bool expanded: false
-  readonly property bool shown: phase !== "parado" && marque.seq !== dismissedSeq
+  readonly property bool shown: phase !== "parado" && omarvox.seq !== dismissedSeq
   readonly property bool finished: phase === "concluido" || phase === "erro"
-  readonly property string firstLine: marque.message.split("\n")[0]
+  readonly property string firstLine: omarvox.message.split("\n")[0]
 
   onPhaseChanged: if (phase === "parado") expanded = false
 
@@ -41,13 +41,13 @@ Item {
   Timer {
     interval: 60000
     running: root.phase === "ouvindo"
-    onTriggered: marque.run(["parar"])
+    onTriggered: omarvox.run(["parar"])
   }
 
   function dismiss() {
-    root.dismissedSeq = marque.seq
+    root.dismissedSeq = omarvox.seq
     root.expanded = false
-    marque.run(["fechar"])
+    omarvox.run(["fechar"])
   }
 
   function compactText() {
@@ -145,7 +145,7 @@ Item {
     margins.right: Style.gapsOut
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "marque-toast"
+    WlrLayershell.namespace: "omarvox-toast"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     implicitWidth: card.width
     implicitHeight: card.height
@@ -236,10 +236,10 @@ Item {
         }
 
         Text {
-          visible: marque.heard !== ""
+          visible: omarvox.heard !== ""
           width: parent.width
           textFormat: Text.PlainText
-          text: "“" + marque.heard + "”"
+          text: "“" + omarvox.heard + "”"
           color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.body
@@ -250,10 +250,10 @@ Item {
         }
 
         Text {
-          visible: marque.message !== ""
+          visible: omarvox.message !== ""
           width: parent.width
           textFormat: Text.PlainText
-          text: marque.message
+          text: omarvox.message
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
@@ -263,7 +263,7 @@ Item {
         }
 
         Repeater {
-          model: marque.actions
+          model: omarvox.actions
           delegate: Text {
             required property var modelData
             width: parent ? parent.width : 0
@@ -288,25 +288,25 @@ Item {
             visible: root.phase === "confirmar"
             bordered: true
             text: strings.t("action.confirm")
-            onClicked: marque.run(["confirmar"])
+            onClicked: omarvox.run(["confirmar"])
           }
           Button {
             visible: root.phase === "perguntar"
             bordered: true
             text: strings.t("action.answer")
-            onClicked: marque.run(["ouvir"])
+            onClicked: omarvox.run(["ouvir"])
           }
           Button {
             visible: root.phase === "ouvindo"
             bordered: true
             text: strings.t("action.stop")
-            onClicked: marque.run(["parar"])
+            onClicked: omarvox.run(["parar"])
           }
           Button {
             visible: !root.finished
             bordered: true
             text: strings.t("action.cancel")
-            onClicked: marque.run(["cancelar"])
+            onClicked: omarvox.run(["cancelar"])
           }
           Button {
             bordered: true

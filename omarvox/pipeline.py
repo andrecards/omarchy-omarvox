@@ -24,7 +24,7 @@ def log(event, **data):
 
 
 def notify(title, body):
-    subprocess.run(["notify-send", "-a", "Marque", title, body[:300]],
+    subprocess.run(["notify-send", "-a", "Omarvox", title, body[:300]],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 

@@ -1,7 +1,7 @@
 """Pede o plano ao provedor de IA escolhido.
 
 A IA roda sem ferramentas (ou com sandbox somente leitura) e só devolve JSON.
-Quem executa é o Marque, depois da barreira; a IA nunca toca no sistema.
+Quem executa é o Omarvox, depois da barreira; a IA nunca toca no sistema.
 """
 
 import glob
@@ -33,7 +33,7 @@ class AgentError(Exception):
         self.code = code
 
 
-SYSTEM_PROMPT = """You are the planner of Marque, the voice assistant for Omarchy \
+SYSTEM_PROMPT = """You are the planner of Omarvox, the voice assistant for Omarchy \
 (Arch Linux + Hyprland). The user is "{user}", home {home}, with no root access.
 You get a spoken request (the transcript may have errors) and return ONLY one JSON object, \
 no markdown, nothing before or after it, in this shape:
@@ -49,7 +49,7 @@ Allowed actions:
 - {{"tipo": "abrir_url", "url": "https://..."}}
 - {{"tipo": "comando", "cmd": "<bash command>", "descricao": "<what it does>"}}  (runs in the background; its output is shown)
 - {{"tipo": "terminal", "cmd": "<bash command>", "descricao": "<what it does>"}}  (opens a visible terminal running it; \
-use it for interactive, long or verbose commands; Marque keeps the terminal open at the end, don't add read/pause)
+use it for interactive, long or verbose commands; Omarvox keeps the terminal open at the end, don't add read/pause)
 
 Rules:
 - If the request is ambiguous or misses essential information, do NOT guess: return "acoes": [] and \
@@ -197,7 +197,7 @@ def _run_cli(provider, model, prompt, timeout, track=True):
                                     text=True, start_new_session=True)
         except (FileNotFoundError, PermissionError) as exc:
             raise AgentError(tr("err_missing", name=config.label(provider)), "missing") from exc
-        if track:  # para `marque cancelar` conseguir matar a IA
+        if track:  # para `omarvox cancelar` conseguir matar a IA
             paths.AGENT_PID.write_text(str(proc.pid))
         try:
             stdout, stderr = proc.communicate(timeout=timeout)

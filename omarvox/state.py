@@ -38,7 +38,7 @@ def read():
         return {}
 
 
-LISTENER_UNIT = "marque-escuta.service"
+LISTENER_UNIT = "omarvox-escuta.service"
 
 
 def listener_active():

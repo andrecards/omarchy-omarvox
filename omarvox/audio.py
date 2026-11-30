@@ -24,7 +24,7 @@ class AudioError(Exception):
 
 
 def _alive_recorder(pid):
-    """O processo `marque gravar` ainda está vivo (e não é outro com o mesmo PID)."""
+    """O processo `omarvox gravar` ainda está vivo (e não é outro com o mesmo PID)."""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as handle:
             return b"gravar" in handle.read()
@@ -41,12 +41,12 @@ def recorder_pid():
 
 
 def target_args():
-    """`--target <microfone>` se configurado (MARQUE_MICROFONE sobrepõe, para testes)."""
-    target = os.environ.get("MARQUE_MICROFONE") or config.load().get("microfone") or ""
+    """`--target <microfone>` se configurado (OMARVOX_MICROFONE sobrepõe, para testes)."""
+    target = os.environ.get("OMARVOX_MICROFONE") or config.load().get("microfone") or ""
     return ["--target", target] if target else []
 
 
-CLI = str(Path(__file__).resolve().parent.parent / "bin" / "marque")
+CLI = str(Path(__file__).resolve().parent.parent / "bin" / "omarvox")
 
 
 def start():

@@ -1,4 +1,4 @@
-# Marque: assistente de voz do Omarchy
+# Omarvox: assistente de voz do Omarchy
 
 [English](README.md) · **Português (Brasil)**
 
@@ -21,7 +21,7 @@ padrão, com português do Brasil incluído. Cada idioma novo é um arquivo JSON
   confere cada um de verdade, e histórico.
 - **Medidor de tokens** (󰄨): tokens gastos por provedor e modelo, hoje ou no
   total (entrada, saída, cache, pedidos e custo em US$ quando o provedor
-  informa, como o Claude), com botão Zerar. Também `marque consumo`.
+  informa, como o Claude), com botão Zerar. Também `omarvox consumo`.
 - **Configurações** (engrenagem): nomes de chamada (padrão Omarchy; você adiciona os seus),
   mostrar ou esconder cada provedor e escolher o modelo de cada um numa lista,
   sem editar arquivo.
@@ -36,7 +36,7 @@ padrão, com português do Brasil incluído. Cada idioma novo é um arquivo JSON
 | Voz | Diga “Omarchy, …” ou o nome que você cadastrou (ou só o nome, espere “Pode falar…” e fale) |
 | Atalho | Aperte **Super + F11** e fale; para sozinho no silêncio (apertar de novo termina na hora) |
 | Barra | Clique no ícone 󰗋 para o painel; botão direito fala na hora |
-| Terminal | `marque texto "abra o brave"` |
+| Terminal | `omarvox texto "abra o brave"` |
 
 Comandos rápidos (sem IA), em português e inglês: abrir e fechar apps, abrir
 site, pesquisar no Google ou YouTube, volume, brilho, fechar janela, tela cheia,
@@ -61,9 +61,9 @@ botão direito / Falar ──┘            │
   (`claude --tools ""`, `agy --mode plan --sandbox`, `codex --sandbox read-only`,
   `opencode --agent plan`, `omp/pi --no-tools`) e só devolve um plano em JSON.
   Nenhum provedor é aberto com `--yolo` ou com permissões liberadas (testado).
-- **Motor quente** (`marque-motor.service`): o provedor escolhido fica
+- **Motor quente** (`omarvox-motor.service`): o provedor escolhido fica
   carregado e esperando, então o pedido não paga a abertura da CLI.
-- Se o provedor escolhido falhar, o Marque passa para o mais rápido que passou
+- Se o provedor escolhido falhar, o Omarvox passa para o mais rápido que passou
   no último teste. Quem falhou no teste é pulado na hora.
 - Quando o pedido não está claro, a IA pergunta; responda por voz, sem dizer o nome.
 - Escuta do nome: o áudio fica na memória; só trechos de fala vão para o Hex,
@@ -74,7 +74,7 @@ botão direito / Falar ──┘            │
 
 | Nível | O que acontece | Exemplos |
 |-------|----------------|----------|
-| seguro | executa | abrir app, site http(s), comandos fixos do Marque |
+| seguro | executa | abrir app, site http(s), comandos fixos do Omarvox |
 | comando | executa e avisa | `ls`, `omarchy-theme-set` |
 | pede confirmação | espera “sim” ou o clique | `rm`, `mv`, `kill`, desligar, `git push`, sobrescrever arquivo, instalar pacote |
 | bloqueado | nunca roda | `sudo`, `pkexec`, `su`, `pacman -S/-R`, `yay`, `mkfs`, `dd of=`, `rm -rf /` ou `~`, escrever em `/etc` `/usr` `/boot`, `systemctl` do sistema, `curl \| sh`, `~/.ssh`, `~/.gnupg` e as suas regras |
@@ -102,18 +102,18 @@ LM Studio, `omarchy models`).
 ## Instalar / atualizar
 
 ```bash
-git clone https://github.com/andrecards/omarchy-marque.git ~/src/omarchy-marque
-~/src/omarchy-marque/instalar.sh   # copia o plugin, cria o Super+F11, liga a escuta do nome
+git clone https://github.com/andrecards/omarchy-omarvox.git ~/src/omarchy-omarvox
+~/src/omarchy-omarvox/instalar.sh   # copia o plugin, cria o Super+F11, liga a escuta do nome
 omarchy-restart-shell              # só se mudou Service.qml (serviços não recarregam a quente)
 ```
 
-## Configuração: `~/.config/marque/config.json`
+## Configuração: `~/.config/omarvox/config.json`
 
-Abra pelo painel (󰒓) ou com `marque config`. Toda chave tem padrão.
+Abra pelo painel (󰒓) ou com `omarvox config`. Toda chave tem padrão.
 
 | Chave | O que faz |
 |-------|-----------|
-| `nomes` | Nomes de chamada; padrão `Omarchy`; adicione os seus em Configurações ou com `marque nome <nome>` |
+| `nomes` | Nomes de chamada; padrão `Omarchy`; adicione os seus em Configurações ou com `omarvox nome <nome>` |
 | `ocultos` | Provedores escondidos do painel e do plano B |
 | `provedor` | Provedor de IA: `claude`, `antigravity`, `codex`, `gemini`, `opencode`, `omp`, `pi`, `local` |
 | `modelos` | Modelo de cada provedor (`haiku` e `gemini-3.8-flash-low` por padrão, os mais rápidos) |
@@ -124,21 +124,21 @@ Abra pelo painel (󰒓) ou com `marque config`. Toda chave tem padrão.
 | `instrucoes_extras` | Suas regras para a IA, texto livre |
 | `barreira` | Regex extras para `bloquear` ou `confirmar` |
 
-Arquivos: histórico em `~/.local/state/marque/historico.jsonl`, consumo em
-`~/.local/state/marque/consumo.json`.
+Arquivos: histórico em `~/.local/state/omarvox/historico.jsonl`, consumo em
+`~/.local/state/omarvox/consumo.json`.
 
 ## CLI
 
-`marque ouvir|parar|alternar` · `marque texto "<pedido>"` · `marque confirmar|cancelar` ·
-`marque provedor [nome]` · `marque provedores [testar]` · `marque modelo <provedor> [modelo]` ·
-`marque ocultar <provedor>` · `marque nome [nome]` · `marque voz [liga|desliga|alterna]` ·
-`marque consumo [zerar]` · `marque config` · `marque status`
+`omarvox ouvir|parar|alternar` · `omarvox texto "<pedido>"` · `omarvox confirmar|cancelar` ·
+`omarvox provedor [nome]` · `omarvox provedores [testar]` · `omarvox modelo <provedor> [modelo]` ·
+`omarvox ocultar <provedor>` · `omarvox nome [nome]` · `omarvox voz [liga|desliga|alterna]` ·
+`omarvox consumo [zerar]` · `omarvox config` · `omarvox status`
 
 ## Testes
 
 ```bash
 python3 -B -m unittest discover -s tests
-omarchy plugin validate ~/.config/omarchy/plugins/io.github.andrecards.marque
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.andrecards.omarvox
 ```
 
 ## Licença
