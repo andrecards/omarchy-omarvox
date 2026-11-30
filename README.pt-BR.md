@@ -107,6 +107,29 @@ git clone https://github.com/andrecards/omarchy-omarvox.git ~/src/omarchy-omarvo
 omarchy-restart-shell              # só se mudou Service.qml (serviços não recarregam a quente)
 ```
 
+### O que o instalador altera
+
+Tudo é explícito e se desfaz com `./desinstalar.sh`:
+
+- copia o plugin para `~/.config/omarchy/plugins/io.github.andrecards.omarvox/` e o ativa na barra;
+- cria `~/.config/hypr/omarvox.lua` (o atalho `Super + F11`) e **acrescenta duas linhas** ao `~/.config/hypr/hyprland.lua` (um comentário e `require("hypr.omarvox")`); o resto do arquivo não é reescrito;
+- instala dois serviços de usuário, `omarvox-motor` e `omarvox-escuta`, em `~/.config/systemd/user/`;
+- cria o link `~/.local/bin/omarvox`;
+- pede ao Hex para ligar o `transcribe-files` e põe "Omarvox" no vocabulário dele (o `hex` precisa estar instalado).
+
+Nenhuma outra configuração é tocada. Suas opções ficam em `~/.config/omarvox/`.
+
+## Desinstalar
+
+```bash
+~/src/omarchy-omarvox/desinstalar.sh                 # mantém suas opções e o histórico
+~/src/omarchy-omarvox/desinstalar.sh --apagar-dados  # apaga também ~/.config/omarvox e ~/.local/state/omarvox
+```
+
+Para e remove os dois serviços, apaga `hypr/omarvox.lua` e as duas linhas que ele pôs no
+`hyprland.lua`, o link `omarvox` e o plugin. A entrada "Omarvox" no vocabulário do Hex fica
+(remova no app do Hex). Depois rode `omarchy-restart-shell`.
+
 ## Configuração: `~/.config/omarvox/config.json`
 
 Abra pelo painel (󰒓) ou com `omarvox config`. Toda chave tem padrão.
