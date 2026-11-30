@@ -4,7 +4,9 @@
   marque ouvir                     grava um pedido; para sozinho quando você se cala
   marque parar                     termina a gravação agora
   marque alternar                  ouvir ou parar, conforme o momento (atalho Super+F11)
-  marque texto "<pedido>"          mesmo fluxo, a partir de texto digitado
+  marque texto "<pedido>"          mesmo fluxo, a partir de texto digitado (código 5 se já há um pedido)
+  marque openbot "<tarefa>"        envia a tarefa ao OpenBot (webhook assinado; veja ~/.config/marque/openbot.env)
+  marque auditar                   confere a cadeia de hashes do histórico (somente leitura; código 1 se quebrada)
   marque confirmar | cancelar      decide o plano que aguarda confirmação
   marque fechar                    some com o aviso depois de pronto/erro
   marque provedor [nome]           mostra ou troca o provedor de IA
@@ -55,8 +57,22 @@ def main(argv):
         if not args:
             print("uso: marque texto \"<pedido>\"", file=sys.stderr)
             return 2
-        pipeline.text(" ".join(args))
+        if not pipeline.text(" ".join(args)):
+            print("ocupado: já há um pedido em andamento", file=sys.stderr)
+            return 5
         return 0
+    if command == "openbot":
+        from marque import openbot
+        return openbot.run(args)
+    if command in ("auditar", "audit"):
+        from marque import auditoria
+        try:
+            result = auditoria.verify()
+        except OSError as exc:
+            print(f"não consegui ler o histórico: {exc.strerror or type(exc).__name__}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
     if command in ("provedor", "provider"):
         if not args:
             print(config.load()["provedor"])

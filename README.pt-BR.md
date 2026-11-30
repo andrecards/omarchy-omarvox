@@ -132,7 +132,104 @@ Arquivos: histórico em `~/.local/state/marque/historico.jsonl`, consumo em
 `marque ouvir|parar|alternar` · `marque texto "<pedido>"` · `marque confirmar|cancelar` ·
 `marque provedor [nome]` · `marque provedores [testar]` · `marque modelo <provedor> [modelo]` ·
 `marque ocultar <provedor>` · `marque nome [nome]` · `marque voz [liga|desliga|alterna]` ·
-`marque consumo [zerar]` · `marque config` · `marque status`
+`marque consumo [zerar]` · `marque config` · `marque status` ·
+`marque openbot "<tarefa>"` · `marque auditar` · `marque-remoto` (SSH, veja abaixo)
+
+## Ponte com o OpenBot e acesso remoto
+
+Opcional; nada disto roda se você não configurar.
+
+### `marque openbot "<tarefa>"`: manda uma tarefa ao OpenBot
+
+Envia a tarefa a um webhook do OpenBot, assinada com HMAC-SHA256. A URL e o
+segredo de assinatura ficam num arquivo próprio, fora de qualquer repositório,
+nunca no `config.json` nem na linha de comando:
+
+```bash
+install -m 600 /dev/null ~/.config/marque/openbot.env
+$EDITOR ~/.config/marque/openbot.env       # duas linhas:
+#   OPENBOT_WEBHOOK_URL=https://…
+#   OPENBOT_WEBHOOK_SECRET=…
+marque openbot "rode os testes do projeto X"
+```
+
+Falha fechada se o arquivo for link simbólico, não for seu, tiver qualquer
+permissão de grupo/outros (use `chmod 600`), estiver numa pasta onde outros
+escrevem, ou dentro de um repositório git. A URL precisa ser `https://` (`http://`
+só para 127.0.0.1), redirecionamentos não são seguidos, e nem a URL nem o
+segredo aparecem em log ou mensagem de erro. Código de saída: `0` enviado ·
+`1` falhou (rede, ou HTTP 400/401/404/413/503, cada um explicado) · `2` uso ou
+credenciais inválidas.
+
+### `marque-remoto`: entrada SSH com comando forçado
+
+Deixa outra máquina (por exemplo o servidor do OpenBot) entregar um pedido a
+este PC por SSH, e nada além disso. No `~/.ssh/authorized_keys` (o Marque nunca
+mexe em `~/.ssh`; você mesmo adiciona):
+
+```
+restrict,command="/home/VOCE/.local/bin/marque-remoto" ssh-ed25519 AAAA… openbot
+```
+
+Ele lê só `$SSH_ORIGINAL_COMMAND` e aceita exatamente duas formas; o resto é
+recusado (saída 2). A entrada nunca passa por shell.
+
+| Comando | O que faz |
+|---------|-----------|
+| `texto <pedido>` | Roda `marque texto` em modo remoto e imprime uma linha de JSON: `fase`, `mensagem`, `acoes`, `riscos`, `motivo` |
+| `status` | O mesmo JSON do estado atual; não altera nada |
+
+O pedido é texto simples, até 500 caracteres, sem caracteres de controle nem os
+de shell `` ` $ ; | < > \ ``. Não existe `confirmar`/`cancelar` aqui: o que é
+arriscado quem confirma é você, no PC (aviso na tela).
+
+| Saída | Significado |
+|-------|-------------|
+| `0` | feito |
+| `1` | falhou (erro da IA, comando falhou) |
+| `2` | uso inválido / entrada recusada |
+| `3` | esperando você no PC (confirmação ou pergunta) |
+| `4` | bloqueado pelo guard |
+| `5` | ocupado: outro pedido rodando ou esperando; nada se perdeu, tente depois |
+| `6` | sem resultado (tempo esgotado, ou o modo remoto recusou o pedido) |
+
+**Modo remoto** (`MARQUE_ORIGEM=remoto`, definido só pelo `marque-remoto` no
+processo filho; ele só deixa o Marque mais rígido) difere da voz em três pontos:
+todo comando de shell que o guard classifica como *médio* vira *alto* e espera a
+sua confirmação; um pedido remoto não responde, confirma nem cancela o que está
+esperando no PC; e todo registro do histórico leva `"origem": "remoto"` (`"voz"`
+nos demais). `marque texto` agora sai com `5` em vez de descartar o pedido em
+silêncio quando já há outro rodando.
+
+### `marque auditar`: histórico à prova de adulteração casual
+
+Cada registro de `~/.local/state/marque/historico.jsonl` leva o SHA-256 do
+anterior (`anterior`) e o seu próprio (`hash`). `marque auditar` refaz a
+cadeia, só leitura, e imprime JSON com a primeira linha quebrada, se houver
+(saída `1` se quebrada, `2` se não leu o arquivo). Linhas de antes desta
+função valem como legado. A ideia de log encadeado por hash vem do
+`akitaonrails/ai-jail`; nenhum código foi copiado.
+
+### Modelo de ameaça: leia isto
+
+- **O guard é uma lista de regex. Ele evita acidentes; não é uma fronteira de
+  segurança.** Um pedido insistente ou com sorte pode passar por uma regex. As
+  fronteiras de verdade aqui são: a chave SSH com comando forçado, as duas
+  formas aceitas, a ausência de shell e a sua confirmação no PC.
+- Quem tem a chave SSH pode pedir à IA que planeje coisas na sua conta de
+  usuário. Ações de risco baixo (abrir app ou site, volume, travar a tela)
+  rodam sem perguntar, remoto ou não. Trate a chave como senha: chave dedicada,
+  `restrict`, revogue quando não usar.
+- `status` e um pedido concluído devolvem a mensagem que a IA/comando produziu,
+  que pode incluir até ~300 caracteres da saída de um comando.
+- O pedido vai para o seu provedor de IA; texto injetado num pedido pode
+  influenciar o plano, e por isso o que é arriscado precisa da sua confirmação.
+- O log encadeado detecta edição acidental ou parcial. Quem escreve no arquivo
+  consegue refazer a cadeia toda, e cortar o final não deixa rastro; guarde em
+  outro lugar o `ultimo_hash` do `marque auditar` se quiser uma âncora.
+- O segredo do webhook fica num arquivo 0600; um processo seu consegue lê-lo. O
+  OpenBot confere o horário (±300 s) e um id de entrega único; mantenha o relógio
+  do PC certo.
 
 ## Testes
 

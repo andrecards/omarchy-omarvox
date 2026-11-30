@@ -98,7 +98,103 @@ Open it from the panel (󰒓) or with `marque config`. Every key has a default.
 `marque ouvir|parar|alternar` · `marque texto "<request>"` · `marque confirmar|cancelar` ·
 `marque provedor [name]` · `marque provedores [testar]` · `marque modelo <provider> [model]` ·
 `marque ocultar <provider>` · `marque nome [name]` · `marque voz [liga|desliga|alterna]` ·
-`marque consumo [zerar]` · `marque config` · `marque status`
+`marque consumo [zerar]` · `marque config` · `marque status` ·
+`marque openbot "<task>"` · `marque auditar` · `marque-remoto` (SSH, see below)
+
+## OpenBot bridge and remote access
+
+Optional; nothing here runs unless you set it up.
+
+### `marque openbot "<task>"` — send a task to OpenBot
+
+Posts the task to an OpenBot webhook, signed with HMAC-SHA256. Put the URL and
+the signing secret in their own file, outside any repository and never in
+`config.json` or on the command line:
+
+```bash
+install -m 600 /dev/null ~/.config/marque/openbot.env
+$EDITOR ~/.config/marque/openbot.env       # two lines:
+#   OPENBOT_WEBHOOK_URL=https://…
+#   OPENBOT_WEBHOOK_SECRET=…
+marque openbot "run the tests of project X"
+```
+
+It fails closed if the file is a symlink, isn't yours, has any group/other
+permission (use `chmod 600`), sits in a directory others can write to, or lives
+inside a git repository. The URL must be `https://` (plain `http://` only for
+127.0.0.1), redirects are not followed, and neither the URL nor the secret
+appears in logs or error messages. Exit code: `0` sent · `1` failed (network,
+or HTTP 400/401/404/413/503, each explained) · `2` bad usage or credentials.
+
+### `marque-remoto` — SSH entry with a forced command
+
+Lets another machine (for example the OpenBot server) hand a request to this PC
+over SSH, with nothing else. In `~/.ssh/authorized_keys` (Marque never touches
+`~/.ssh`; you add this yourself):
+
+```
+restrict,command="/home/YOU/.local/bin/marque-remoto" ssh-ed25519 AAAA… openbot
+```
+
+It reads only `$SSH_ORIGINAL_COMMAND` and accepts exactly two forms; everything
+else is refused (exit 2). The input never goes through a shell.
+
+| Command | What it does |
+|---------|--------------|
+| `texto <request>` | Runs `marque texto` in remote mode and prints one line of JSON: `fase`, `mensagem`, `acoes`, `riscos`, `motivo` |
+| `status` | Same JSON for the current state; changes nothing |
+
+Requests are plain text, up to 500 characters, without control characters or
+the shell characters `` ` $ ; | < > \ ``. There is no `confirmar`/`cancelar`
+here: risky actions are confirmed by you on the PC (toast).
+
+| Exit | Meaning |
+|------|---------|
+| `0` | done |
+| `1` | failed (AI error, command failed) |
+| `2` | invalid usage / refused input |
+| `3` | waiting for you on the PC (confirmation, or a question) |
+| `4` | blocked by the guard |
+| `5` | busy: another request is running or waiting; nothing was lost, try later |
+| `6` | no result (timeout, or the request was refused by remote mode) |
+
+**Remote mode** (`MARQUE_ORIGEM=remoto`, set only by `marque-remoto` for the
+child process; it can only make Marque stricter) differs from voice in three ways:
+any shell command the guard rates *medium* is treated as *high* and waits for
+your confirmation; a remote request can't answer, confirm or cancel what is
+waiting on the PC; and every log record carries `"origem": "remoto"`
+(`"voz"` otherwise). `marque texto` now exits `5` instead of silently dropping
+the request when another one is running.
+
+### `marque auditar` — tamper-evident history
+
+Each record in `~/.local/state/marque/historico.jsonl` carries the SHA-256 of
+the previous one (`anterior`) and its own (`hash`). `marque auditar` re-checks
+the chain, read-only, and prints JSON with the first broken line, if any (exit
+`1` when broken, `2` if the file can't be read). Lines from before this feature
+are accepted as legacy. The idea of a hash-chained log comes from
+`akitaonrails/ai-jail`; no code was copied.
+
+### Threat model — read this
+
+- **The guard is a list of regexes. It prevents accidents; it is not a
+  security boundary.** A determined or lucky request can get past a regex.
+  The real boundaries here are: the SSH key with a forced command, the
+  two accepted forms, no shell, and your own confirmation on the PC.
+- Whoever holds the SSH key can ask the AI to plan things for your user
+  account. Low-risk actions (open an app or site, volume, lock) run without
+  asking, remote or not. Treat the key like a password: dedicated key,
+  `restrict`, revoke it when unused.
+- `status` and a finished request return the message the AI/command produced,
+  which may include up to ~300 characters of command output.
+- The prompt goes to your AI provider, so text injected into a request can
+  steer the plan; that is why risky steps need your confirmation.
+- The chained log detects accidental or partial edits. Anyone who can write the
+  file can rebuild the whole chain, and cutting off the end leaves no trace; keep
+  the `ultimo_hash` from `marque auditar` elsewhere if you need an anchor.
+- The webhook secret lives in a 0600 file; a process running as you can read it.
+  OpenBot checks the timestamp (±300 s) and a unique delivery id, so keep the
+  PC clock correct.
 
 ## Tests
 

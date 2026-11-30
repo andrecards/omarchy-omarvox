@@ -4,23 +4,21 @@ Cada mudança de fase vai para o state.json, que o QML desenha na ilha.
 """
 
 import fcntl
-import json
 import os
 import shutil
 import signal
 import subprocess
 import time
 
-from . import agent, audio, config, executor, fastpath, guard, modelos, paths, state
+from . import agent, audio, auditoria, config, executor, fastpath, guard, modelos, paths, remoto, state
 from .i18n import t as tr
 from .text import strip_wake
 
 
 def log(event, **data):
-    paths.ensure_dirs()
-    record = {"quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "evento": event, **data}
-    with open(paths.LOG_FILE, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    """Registro encadeado por hash (veja auditoria.py); `origem` é voz ou remoto."""
+    auditoria.append({"quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "evento": event,
+                      "origem": remoto.origin(), **data})
 
 
 def notify(title, body):
@@ -51,7 +49,7 @@ def _views(actions, extra):
     """Ações com descrição e risco para mostrar na ilha."""
     views = []
     for action in actions:
-        level, reason = guard.classify(action, extra)
+        level, reason = guard.classify(action, extra, remote=remoto.active())
         views.append({"descricao": executor.describe(action), "risco": level, "motivo": reason})
     return views
 
@@ -100,7 +98,7 @@ def handle_plan(plan, request, heard, context):
         state.write(state.DONE, plan.get("resposta") or tr("nothing_to_do"), heard)
         return
     if any(v["risco"] == guard.HIGH for v in views):
-        state.save_pending({"tipo": "confirmar", "plano": plan, "ouvido": heard})
+        state.save_pending({"tipo": "confirmar", "plano": plan, "ouvido": heard, "origem": remoto.origin()})
         log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"])
         state.write(state.CONFIRM, plan.get("resposta") or tr("confirm_q"), heard, views)
         return
@@ -114,6 +112,16 @@ def handle_text(spoken):
         state.write(state.ERROR, tr("not_understood"), spoken)
         return
     pending = state.load_pending()
+
+    if remoto.active():
+        # Pedido remoto nunca responde, confirma nem cancela o que espera no PC.
+        if pending:
+            log("recusou-remoto", ouvido=heard, motivo="pendente")
+            return
+        if fastpath.is_cancel(heard):
+            log("recusou-remoto", ouvido=heard, motivo="cancelar")
+            state.write(state.ERROR, tr("remote_no_cancel"), heard)
+            return
 
     if pending and pending.get("tipo") == "confirmar":
         answer = fastpath.yes_or_no(heard)
@@ -198,17 +206,22 @@ def toggle():
 
 
 def text(spoken):
+    """Um turno a partir de texto. False se já havia outro em andamento."""
     with _Lock() as acquired:
         if acquired:
             handle_text(spoken)
+        return bool(acquired)
 
 
 def confirm():
     pending = state.load_pending()
     if not pending or pending.get("tipo") != "confirmar":
         return
+    if remoto.active():
+        log("recusou-remoto", ouvido=pending.get("ouvido"), motivo="confirmar")
+        return
     state.clear_pending()
-    log("confirmado", ouvido=pending.get("ouvido"))
+    log("confirmado", ouvido=pending.get("ouvido"), pedido_origem=pending.get("origem", "voz"))
     execute(pending["plano"], pending.get("ouvido", ""))
 
 
@@ -230,6 +243,9 @@ def _kill(pid_file, group):
 
 
 def cancel(message=None):
+    if remoto.active():
+        log("recusou-remoto", motivo="cancelar")
+        return
     audio.abort()
     _kill(paths.AGENT_PID, group=True)
     _kill(paths.PIPELINE_PID, group=False)
