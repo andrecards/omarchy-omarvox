@@ -76,9 +76,17 @@ def classify_command(command, extra=None):
     return MEDIUM, "g_command"
 
 
-def classify(action, extra=None):
-    """(nível, motivo traduzido) para uma ação do plano."""
+def classify(action, extra=None, remote=False):
+    """(nível, motivo traduzido) para uma ação do plano.
+
+    No modo remoto (pedido que veio por SSH) sem ninguém ouvindo no PC: todo
+    comando de risco MÉDIO e todo `abrir_url` sobem para ALTO e só rodam
+    depois de uma confirmação local. `abrir_app` e `sistema` seguem BAIXO.
+    """
     level, reason = _classify(action, extra)
+    kind = action.get("tipo")
+    if remote and ((level == MEDIUM and kind in ("comando", "terminal")) or (level == LOW and kind == "abrir_url")):
+        level, reason = HIGH, "g_remote"
     return level, tr(reason)
 
 
