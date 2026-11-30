@@ -22,4 +22,4 @@ LOG_FILE = STATE_DIR / "historico.jsonl"
 
 def ensure_dirs():
     RUNTIME.mkdir(parents=True, exist_ok=True, mode=0o700)
-    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)  # histórico e consumo são só seus
+    STATE_DIR.mkdir(parents=True, exist_ok=True)

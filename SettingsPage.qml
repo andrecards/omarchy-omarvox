@@ -13,7 +13,7 @@ Column {
   property string fontFamily: Style.font.family
   signal back()
 
-  readonly property var presetNames: ["Omarchy", "Archy", "Marque"]
+  readonly property var presetNames: ["Omarchy"]
   readonly property var allNames: {
     var list = presetNames.slice()
     var names = marque ? marque.names : []
@@ -27,6 +27,13 @@ Column {
     for (var i = 0; i < names.length; i++)
       if (String(names[i]).toLowerCase() === name.toLowerCase()) return true
     return false
+  }
+
+  function addCustomName() {
+    var name = customName.text.trim()
+    if (name === "" || page.hasName(name)) return
+    page.marque.run(["nome", name])
+    customName.text = ""
   }
 
   function t(key) { return page.catalog ? page.catalog.t(key) : key }
@@ -72,6 +79,32 @@ Column {
         verticalPadding: Style.space(4)
         onClicked: page.marque.run(["nome", String(modelData)])
       }
+    }
+  }
+
+  // Nome próprio: quem instala escolhe como quer chamar o assistente.
+  Row {
+    width: page.width
+    spacing: Style.space(6)
+
+    TextField {
+      id: customName
+      width: page.width - addName.implicitWidth - parent.spacing
+      placeholderText: page.t("settings.nameAdd")
+      foreground: Commons.Color.popups.text
+      font.family: page.fontFamily
+      maximumLength: 32
+      onAccepted: page.addCustomName()
+    }
+    Button {
+      id: addName
+      bordered: true
+      fontFamily: page.fontFamily
+      iconText: "󰐕"
+      text: page.t("settings.nameAddButton")
+      enabled: customName.text.trim() !== "" && !page.hasName(customName.text.trim())
+      horizontalPadding: Style.space(10)
+      onClicked: page.addCustomName()
     }
   }
 

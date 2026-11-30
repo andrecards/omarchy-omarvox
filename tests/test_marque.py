@@ -22,13 +22,20 @@ ENTRIES = {
 
 class WakeWordTest(unittest.TestCase):
     def test_strips_leading_wake_word(self):
-        self.assertEqual(strip_wake("Marque, abra o terminal"), "abra o terminal")
-        self.assertEqual(strip_wake("Ô Marquei abra o Brave"), "abra o Brave")
+        names = ["Omarchy", "Marque"]
+        self.assertEqual(strip_wake("Marque, abra o terminal", names), "abra o terminal")
+        self.assertEqual(strip_wake("Ô Marquei abra o Brave", names), "abra o Brave")
         self.assertEqual(strip_wake("Omarchy: trave a tela"), "trave a tela")
 
     def test_keeps_text_without_wake_word(self):
         self.assertEqual(strip_wake("abra o terminal"), "abra o terminal")
-        self.assertEqual(strip_wake("marque uma reunião"), "uma reunião")
+        self.assertEqual(strip_wake("marque uma reunião", ["Omarchy", "Marque"]), "uma reunião")
+
+    def test_default_is_only_omarchy(self):
+        from marque.text import DEFAULT_NAMES, split_wake
+        self.assertEqual(DEFAULT_NAMES, ("Omarchy",))
+        self.assertTrue(split_wake("Omarchy, abra o terminal")[0])
+        self.assertFalse(split_wake("Marque, abra o terminal")[0])
 
     def test_numbers(self):
         self.assertEqual(parse_number("30%"), 30)
@@ -330,7 +337,10 @@ class PipelineTest(unittest.TestCase):
 
 class WakeSplitTest(unittest.TestCase):
     def test_split(self):
-        from marque.text import split_wake
+        from marque.text import split_wake as _split
+        # O padrão é só "Omarchy"; os demais nomes quem instala escolhe (aqui, os três antigos).
+        def split_wake(value, names=("Omarchy", "Archy", "Marque")):
+            return _split(value, list(names))
         self.assertEqual(split_wake("Marque, abra o terminal."), (True, "abra o terminal"))
         self.assertEqual(split_wake("Marque."), (True, ""))
         self.assertEqual(split_wake("Mark, abra o brave"), (True, "abra o brave"))

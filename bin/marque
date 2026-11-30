@@ -4,11 +4,7 @@
   marque ouvir                     grava um pedido; para sozinho quando você se cala
   marque parar                     termina a gravação agora
   marque alternar                  ouvir ou parar, conforme o momento (atalho Super+F11)
-  marque texto "<pedido>"          mesmo fluxo, a partir de texto digitado (códigos de saída abaixo)
-  marque openbot "<tarefa>"        envia a tarefa ao OpenBot (webhook assinado; veja ~/.config/marque/openbot.env)
-  marque auditar [--ancora [n:hash]]  confere a cadeia de hashes do histórico (somente leitura; 1 se quebrada);
-                                   --ancora imprime a âncora "n:hash" para guardar fora da máquina, e
-                                   --ancora n:hash confere se o fim do histórico não foi cortado
+  marque texto "<pedido>"          mesmo fluxo, a partir de texto digitado
   marque confirmar | cancelar      decide o plano que aguarda confirmação
   marque fechar                    some com o aviso depois de pronto/erro
   marque provedor [nome]           mostra ou troca o provedor de IA
@@ -22,10 +18,6 @@
   marque consumo [zerar]           tokens gastos por provedor e modelo (zerar recomeça a contagem)
   marque config                    abre ~/.config/marque/config.json
   marque status                    estado atual em JSON
-
-Códigos de saída de `marque texto` (os mesmos do marque-remoto):
-  0 feito · 1 falhou (IA ou comando) · 2 uso inválido · 3 aguarda você (confirmação ou pergunta)
-  4 bloqueado pelo guard · 5 ocupado (já há um pedido em andamento) · 6 recusado pelo modo remoto
 """
 
 import json
@@ -63,29 +55,8 @@ def main(argv):
         if not args:
             print("uso: marque texto \"<pedido>\"", file=sys.stderr)
             return 2
-        code = pipeline.text(" ".join(args))
-        if code == 5:
-            print("ocupado: já há um pedido em andamento", file=sys.stderr)
-        return code
-    if command == "openbot":
-        from marque import openbot
-        return openbot.run(args)
-    if command in ("auditar", "audit"):
-        from marque import auditoria
-        want_anchor = "--ancora" in args[:1]
-        saved = args[1] if want_anchor and len(args) > 1 else None
-        if args and not want_anchor:
-            print("uso: marque auditar [--ancora [<n>:<hash>]]", file=sys.stderr)
-            return 2
-        try:
-            result = auditoria.verify(expected_anchor=saved)
-        except (OSError, ValueError) as exc:
-            print(f"auditar: {getattr(exc, 'strerror', None) or exc}", file=sys.stderr)
-            return 2
-        # --ancora sem valor imprime só a âncora para guardar fora da máquina.
-        print(result["ancora"] if want_anchor and saved is None and result["ok"]
-              else json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if result["ok"] else 1
+        pipeline.text(" ".join(args))
+        return 0
     if command in ("provedor", "provider"):
         if not args:
             print(config.load()["provedor"])
