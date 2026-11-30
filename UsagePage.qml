@@ -7,7 +7,7 @@ import qs.Ui
 Column {
   id: page
 
-  property var marque: null
+  property var omarvox: null
   property var catalog: null
   property string fontFamily: Style.font.family
   property string period: "hoje"   // "hoje" | "total"
@@ -17,7 +17,7 @@ Column {
 
   // Rows from the state, copied by length (Repeater/C++ lists aren't JS arrays).
   readonly property var rows: {
-    var usage = page.marque ? page.marque.usage : null
+    var usage = page.omarvox ? page.omarvox.usage : null
     var source = usage && usage.linhas ? usage.linhas : []
     var list = []
     for (var i = 0; i < source.length && i < 20; i++) list.push(source[i])
@@ -55,7 +55,7 @@ Column {
 
   // "2026-11-29" no formato de data do idioma do sistema.
   function sinceText() {
-    var raw = page.marque && page.marque.usage ? String(page.marque.usage.desde || "") : ""
+    var raw = page.omarvox && page.omarvox.usage ? String(page.omarvox.usage.desde || "") : ""
     var parts = raw.split("-")
     if (parts.length !== 3) return raw
     var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
@@ -258,7 +258,7 @@ Column {
       text: page.t("usage.reset")
       horizontalPadding: Style.space(6)
       verticalPadding: Style.space(3)
-      onClicked: page.marque.run(["consumo", "zerar"])
+      onClicked: page.omarvox.run(["consumo", "zerar"])
     }
   }
 }

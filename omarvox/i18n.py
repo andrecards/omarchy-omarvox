@@ -26,8 +26,8 @@ CATALOG = {
         "speak_now": "Go ahead…",
         "transcribing": "Transcribing…",
         "record_failed": "Couldn't record: {error}",
-        "notify_will_run": "Marque will run",
-        "notify_tested": "Marque: providers tested",
+        "notify_will_run": "Omarvox will run",
+        "notify_tested": "Omarvox: providers tested",
         "no_providers": "No AI provider found",
         # audio
         "too_short": "Recording too short; hold the shortcut while you speak",
@@ -52,7 +52,7 @@ CATALOG = {
         "exec_timeout": "took longer than {seconds}s",
         "exec_code": "exited with code {code}",
         "open_x": "Open {target}",
-        "press_enter": "Marque: press Enter to close ",
+        "press_enter": "Omarvox: press Enter to close ",
         # fast path
         "volume_at": "Volume at {value}%",
         "volume_up": "Volume up",
@@ -96,7 +96,7 @@ CATALOG = {
         "g_user_block": "your block rule",
         "g_user_confirm": "your confirmation rule",
         "g_command": "runs a command",
-        "g_fixed": "fixed Marque command",
+        "g_fixed": "fixed Omarvox command",
         "g_app": "opens an app",
         "g_site": "opens a website",
         "g_bad_url": "address that isn't http(s)",
@@ -119,8 +119,8 @@ CATALOG = {
         "speak_now": "Pode falar…",
         "transcribing": "Transcrevendo…",
         "record_failed": "Não consegui gravar: {error}",
-        "notify_will_run": "Marque vai executar",
-        "notify_tested": "Marque: provedores testados",
+        "notify_will_run": "Omarvox vai executar",
+        "notify_tested": "Omarvox: provedores testados",
         "no_providers": "Nenhum provedor de IA encontrado",
         "too_short": "Gravação curta demais; segure o atalho enquanto fala",
         "heard_nothing": "Não ouvi nada; fale mais perto do microfone",
@@ -142,7 +142,7 @@ CATALOG = {
         "exec_timeout": "passou de {seconds}s",
         "exec_code": "saiu com código {code}",
         "open_x": "Abrir {target}",
-        "press_enter": "Marque: Enter para fechar ",
+        "press_enter": "Omarvox: Enter para fechar ",
         "volume_at": "Volume em {value}%",
         "volume_up": "Volume aumentado",
         "volume_down": "Volume abaixado",
@@ -184,7 +184,7 @@ CATALOG = {
         "g_user_block": "regra sua de bloqueio",
         "g_user_confirm": "regra sua de confirmação",
         "g_command": "roda um comando",
-        "g_fixed": "comando fixo do Marque",
+        "g_fixed": "comando fixo do Omarvox",
         "g_app": "abre um aplicativo",
         "g_site": "abre um site",
         "g_bad_url": "endereço que não é http(s)",
@@ -199,8 +199,8 @@ LANGUAGE_NAMES = {"en": "English", "pt": "Brazilian Portuguese (pt-BR)", "es": "
 
 
 def language():
-    """Omarchy's language code, e.g. "pt-BR" (MARQUE_LANGUAGE overrides, for tests)."""
-    code = os.environ.get("MARQUE_LANGUAGE", "")
+    """Omarchy's language code, e.g. "pt-BR" (OMARVOX_LANGUAGE overrides, for tests)."""
+    code = os.environ.get("OMARVOX_LANGUAGE", "")
     if not code:
         config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         try:

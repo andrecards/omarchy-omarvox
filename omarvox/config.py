@@ -1,8 +1,8 @@
-"""Configuração do usuário em ~/.config/marque/config.json.
+"""Configuração do usuário em ~/.config/omarvox/config.json.
 
 Só o que muda o comportamento fica aqui: o provedor de IA, o modelo de cada
 um, o servidor local e regras extras da barreira. Tudo tem padrão; o arquivo é
-opcional (`marque config` cria um com os padrões e abre no editor).
+opcional (`omarvox config` cria um com os padrões e abre no editor).
 """
 
 import json
@@ -108,7 +108,7 @@ def save(key, value):
 def ensure_file():
     """Deixa o config.json completo: as chaves que faltam ganham o padrão e o
     que o usuário já escolheu fica como está. Assim o arquivo aberto em
-    `marque config` sempre mostra todas as opções."""
+    `omarvox config` sempre mostra todas as opções."""
     current = _user_data()
     merged = load()
     if current != merged:

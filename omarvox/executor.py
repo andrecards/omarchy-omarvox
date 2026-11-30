@@ -12,7 +12,7 @@ class ExecError(Exception):
 
 
 def _spawn(argv):
-    """Lança desacoplado: o app continua vivo depois que o Marque sai."""
+    """Lança desacoplado: o app continua vivo depois que o Omarvox sai."""
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 

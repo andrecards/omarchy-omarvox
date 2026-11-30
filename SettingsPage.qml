@@ -3,12 +3,12 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Marque's settings, inside the panel: wake names, which providers to show
+// Omarvox's settings, inside the panel: wake names, which providers to show
 // and the model of each one. Every change is saved right away through the CLI.
 Column {
   id: page
 
-  property var marque: null
+  property var omarvox: null
   property var catalog: null
   property string fontFamily: Style.font.family
   signal back()
@@ -16,14 +16,14 @@ Column {
   readonly property var presetNames: ["Omarchy"]
   readonly property var allNames: {
     var list = presetNames.slice()
-    var names = marque ? marque.names : []
+    var names = omarvox ? omarvox.names : []
     for (var i = 0; i < names.length; i++)
       if (list.map(function(n) { return n.toLowerCase() }).indexOf(String(names[i]).toLowerCase()) === -1) list.push(String(names[i]))
     return list
   }
 
   function hasName(name) {
-    var names = marque ? marque.names : []
+    var names = omarvox ? omarvox.names : []
     for (var i = 0; i < names.length; i++)
       if (String(names[i]).toLowerCase() === name.toLowerCase()) return true
     return false
@@ -32,7 +32,7 @@ Column {
   function addCustomName() {
     var name = customName.text.trim()
     if (name === "" || page.hasName(name)) return
-    page.marque.run(["nome", name])
+    page.omarvox.run(["nome", name])
     customName.text = ""
   }
 
@@ -77,7 +77,7 @@ Column {
         text: String(modelData)
         horizontalPadding: Style.space(10)
         verticalPadding: Style.space(4)
-        onClicked: page.marque.run(["nome", String(modelData)])
+        onClicked: page.omarvox.run(["nome", String(modelData)])
       }
     }
   }
@@ -111,7 +111,7 @@ Column {
   Text {
     width: page.width
     textFormat: Text.PlainText
-    text: page.t("settings.namesHint").arg(page.marque && page.marque.names.length ? page.marque.names[0] : "Omarchy")
+    text: page.t("settings.namesHint").arg(page.omarvox && page.omarvox.names.length ? page.omarvox.names[0] : "Omarchy")
     color: Util.alpha(Commons.Color.popups.text, 0.55)
     font.family: page.fontFamily
     font.pixelSize: Style.font.caption
@@ -130,7 +130,7 @@ Column {
     spacing: Style.space(6)
 
     Repeater {
-      model: page.marque ? page.marque.providers : []
+      model: page.omarvox ? page.omarvox.providers : []
       delegate: Item {
         id: providerItem
         required property var modelData
@@ -149,7 +149,7 @@ Column {
           anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
           checked: !providerItem.modelData.oculto
-          onToggled: page.marque.run(["ocultar", String(providerItem.modelData.id)])
+          onToggled: page.omarvox.run(["ocultar", String(providerItem.modelData.id)])
 
           PanelToolTip {
             visible: showSwitch.containsMouse
@@ -184,7 +184,7 @@ Column {
           options: [providerItem.defaultLabel].concat(providerItem.models)
           value: providerItem.modelData.modelo ? String(providerItem.modelData.modelo) : providerItem.defaultLabel
           onChanged: function(choice) {
-            page.marque.run(choice === providerItem.defaultLabel
+            page.omarvox.run(choice === providerItem.defaultLabel
               ? ["modelo", String(providerItem.modelData.id)]
               : ["modelo", String(providerItem.modelData.id), choice])
           }
@@ -232,7 +232,7 @@ Column {
       text: page.t("settings.advanced")
       horizontalPadding: Style.space(6)
       verticalPadding: Style.space(3)
-      onClicked: page.marque.run(["config"])
+      onClicked: page.omarvox.run(["config"])
     }
 
     Button {
@@ -241,11 +241,11 @@ Column {
       fontSize: Style.font.caption
       iconText: "󰑐"
       iconSize: Style.font.body
-      iconSpinning: page.marque && page.marque.probing
-      text: page.marque && page.marque.probing ? page.t("panel.testing") : page.t("settings.refresh")
+      iconSpinning: page.omarvox && page.omarvox.probing
+      text: page.omarvox && page.omarvox.probing ? page.t("panel.testing") : page.t("settings.refresh")
       horizontalPadding: Style.space(6)
       verticalPadding: Style.space(3)
-      onClicked: if (!page.marque.probing) page.marque.run(["provedores", "testar"])
+      onClicked: if (!page.omarvox.probing) page.omarvox.run(["provedores", "testar"])
     }
   }
 }

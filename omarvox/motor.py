@@ -1,7 +1,7 @@
 """Motor quente: deixa o provedor de IA já carregado para responder rápido.
 
 Abrir uma CLI de IA custa segundos (Node/Go subindo, login, configuração). O
-motor roda como serviço (`marque motor`, marque-motor.service) e atende pedidos
+motor roda como serviço (`omarvox motor`, omarvox-motor.service) e atende pedidos
 por um socket Unix:
 
 - Claude e Antigravity: mantém UM processo novo já aberto em modo stream-json,
@@ -75,7 +75,7 @@ class _PreSpawned:
 
     def __init__(self, provider, model, context):
         self.provider, self.model, self.context = provider, model, context
-        self.workdir = tempfile.mkdtemp(prefix="marque-motor-", dir=paths.RUNTIME)
+        self.workdir = tempfile.mkdtemp(prefix="omarvox-motor-", dir=paths.RUNTIME)
         self.lock = threading.Lock()
         self.proc = None
         self._spawn()
@@ -230,7 +230,7 @@ class Engines:
 
 
 def serve():
-    """Processo `marque motor`: socket Unix atendendo pedidos de plano."""
+    """Processo `omarvox motor`: socket Unix atendendo pedidos de plano."""
     from . import agent, config  # import tardio: agent importa este módulo
     paths.ensure_dirs()
     SOCKET.unlink(missing_ok=True)

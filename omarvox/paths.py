@@ -1,12 +1,12 @@
-"""Caminhos do Marque: estado volátil, configuração e log."""
+"""Caminhos do Omarvox: estado volátil, configuração e log."""
 
 import os
 from pathlib import Path
 
 HOME = Path.home()
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "marque"
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "marque"
-STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "marque"
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "omarvox"
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "omarvox"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "omarvox"
 
 STATE_FILE = RUNTIME / "state.json"        # lido pelo QML
 PENDING_FILE = RUNTIME / "pending.json"    # plano aguardando confirmação ou resposta

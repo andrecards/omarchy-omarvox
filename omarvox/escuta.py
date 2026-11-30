@@ -1,13 +1,13 @@
-"""Ativação por voz: escuta o microfone e reage à palavra "Marque".
+"""Ativação por voz: escuta o microfone e reage à palavra "Omarvox".
 
-Roda como serviço systemd de usuário (marque-escuta.service). O áudio fica só
+Roda como serviço systemd de usuário (omarvox-escuta.service). O áudio fica só
 na memória: um detector de fala por energia corta trechos falados, e só esses
 trechos vão para o Hex (local). Um trecho só vira pedido se começar com
-"Marque"; o resto é descartado sem registro.
+"Omarvox"; o resto é descartado sem registro.
 
-- "Marque, abra o terminal" numa frase só: executa direto.
-- "Marque" sozinho: mostra "Pode falar…" e o próximo trecho é o pedido.
-- Com uma pergunta ou confirmação na tela, a resposta não precisa de "Marque".
+- "Omarvox, abra o terminal" numa frase só: executa direto.
+- "Omarvox" sozinho: mostra "Pode falar…" e o próximo trecho é o pedido.
+- Com uma pergunta ou confirmação na tela, a resposta não precisa de "Omarvox".
 """
 
 import array
@@ -34,13 +34,13 @@ END_FRAMES = 23              # 700 ms de silêncio fecham o trecho
 PREROLL_FRAMES = 10          # 300 ms antes do início, para não cortar o "Mar"
 MIN_SEGMENT = 0.35           # s
 MAX_SEGMENT = 10.0           # s
-FOLLOW_UP = 8.0              # s para falar o pedido depois de "Marque"
-ANSWER_WINDOW = 60.0         # s em que uma pergunta aceita resposta sem "Marque"
+FOLLOW_UP = 8.0              # s para falar o pedido depois de "Omarvox"
+ANSWER_WINDOW = 60.0         # s em que uma pergunta aceita resposta sem "Omarvox"
 SEGMENT_WAV = paths.RUNTIME / "escuta.wav"
-CLI = str(Path(__file__).resolve().parent.parent / "bin" / "marque")
-# MARQUE_DEBUG=1 registra cada trecho (duração, volume, texto) no journal.
-# Desligado por padrão: o que não começa com "Marque" não é guardado.
-DEBUG = os.environ.get("MARQUE_DEBUG") == "1"
+CLI = str(Path(__file__).resolve().parent.parent / "bin" / "omarvox")
+# OMARVOX_DEBUG=1 registra cada trecho (duração, volume, texto) no journal.
+# Desligado por padrão: o que não começa com "Omarvox" não é guardado.
+DEBUG = os.environ.get("OMARVOX_DEBUG") == "1"
 
 
 def debug(*parts):
@@ -180,7 +180,7 @@ def run():
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise SystemExit("outra escuta do Marque já está rodando")
+        raise SystemExit("outra escuta do Omarvox já está rodando")
     recorder = subprocess.Popen(
         ["pw-record", *audio.target_args(), "--raw", "--rate", str(RATE), "--channels", "1", "--format", "s16", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

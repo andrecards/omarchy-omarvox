@@ -1,6 +1,6 @@
 """Grava um pedido e para sozinho quando a pessoa se cala.
 
-Roda como processo próprio (`marque gravar`), iniciado pelo atalho, pelo
+Roda como processo próprio (`omarvox gravar`), iniciado pelo atalho, pelo
 clique no ícone ou pelo botão "Falar agora":
 
 - espera a fala começar (até NO_SPEECH segundos; senão avisa que não ouviu);
@@ -88,7 +88,7 @@ def capture():
 
 
 def run():
-    """Processo `marque gravar`: grava, transcreve e executa."""
+    """Processo `omarvox gravar`: grava, transcreve e executa."""
     from . import pipeline  # import tardio: pipeline importa este módulo
     paths.ensure_dirs()
     paths.RECORDER_PID.write_text(str(os.getpid()))

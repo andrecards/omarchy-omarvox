@@ -1,4 +1,4 @@
-"""Testes do Marque. Rodar: python3 -m unittest discover -s tests (na raiz do projeto)."""
+"""Testes do Omarvox. Rodar: python3 -m unittest discover -s tests (na raiz do projeto)."""
 
 import os
 import sys
@@ -6,12 +6,12 @@ import unittest
 from pathlib import Path
 
 # Mensagens previsíveis: os testes conferem os textos em pt-BR.
-os.environ["MARQUE_LANGUAGE"] = "pt-BR"
+os.environ["OMARVOX_LANGUAGE"] = "pt-BR"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from marque import agent, apps, fastpath, guard  # noqa: E402
-from marque.text import parse_number, strip_wake  # noqa: E402
+from omarvox import agent, apps, fastpath, guard  # noqa: E402
+from omarvox.text import parse_number, strip_wake  # noqa: E402
 
 ENTRIES = {
     "org.gnome.Calculator.desktop": {"nome": "Calculadora", "chaves": ["calculadora", "calculator"]},
@@ -31,8 +31,13 @@ class WakeWordTest(unittest.TestCase):
         self.assertEqual(strip_wake("abra o terminal"), "abra o terminal")
         self.assertEqual(strip_wake("marque uma reunião", ["Omarchy", "Marque"]), "uma reunião")
 
+    def test_omarvox_name_and_variants(self):
+        from omarvox.text import split_wake
+        self.assertEqual(split_wake("Omarvox, abra o terminal", ["Omarvox"]), (True, "abra o terminal"))
+        self.assertEqual(split_wake("Omar vox, que horas são?", ["Omarvox"]), (True, "que horas são"))
+
     def test_default_is_only_omarchy(self):
-        from marque.text import DEFAULT_NAMES, split_wake
+        from omarvox.text import DEFAULT_NAMES, split_wake
         self.assertEqual(DEFAULT_NAMES, ("Omarchy",))
         self.assertTrue(split_wake("Omarchy, abra o terminal")[0])
         self.assertFalse(split_wake("Marque, abra o terminal")[0])
@@ -99,7 +104,7 @@ class ConfigTest(unittest.TestCase):
         import json as js
         import tempfile
         from unittest import mock
-        from marque import config, paths
+        from omarvox import config, paths
         tmp = Path(tempfile.mkdtemp())
         with mock.patch.multiple(paths, CONFIG_DIR=tmp, CONFIG_FILE=tmp / "config.json"):
             (tmp / "config.json").write_text('{"provedor": "opencode"}')
@@ -114,7 +119,7 @@ class UsageTest(unittest.TestCase):
     """Medidor de tokens: formatos reais de cada provedor (capturados nos testes)."""
 
     def test_normalizers(self):
-        from marque import consumo
+        from omarvox import consumo
         claude = consumo.from_claude({"total_cost_usd": 0.00014, "modelUsage": {"claude-haiku-5-5": {
             "inputTokens": 2, "outputTokens": 4, "cacheReadInputTokens": 3112,
             "cacheCreationInputTokens": 539, "thinkingTokens": 0, "costUSD": 0.00014}}})
@@ -129,7 +134,7 @@ class UsageTest(unittest.TestCase):
     def test_record_view_reset(self):
         import tempfile
         from unittest import mock
-        from marque import consumo
+        from omarvox import consumo
         tmp = Path(tempfile.mkdtemp())
         with mock.patch.object(consumo, "FILE", tmp / "consumo.json"), mock.patch.object(consumo.paths, "STATE_DIR", tmp):
             consumo.record("claude", "haiku", {"entrada": 10, "saida": 5, "custo": 0.01, "modelo": "claude-haiku-5-5"})
@@ -152,10 +157,10 @@ class EnglishTest(unittest.TestCase):
     """O plugin vai para o marketplace: comandos e mensagens em inglês também."""
 
     def setUp(self):
-        os.environ["MARQUE_LANGUAGE"] = "en"
+        os.environ["OMARVOX_LANGUAGE"] = "en"
 
     def tearDown(self):
-        os.environ["MARQUE_LANGUAGE"] = "pt-BR"
+        os.environ["OMARVOX_LANGUAGE"] = "pt-BR"
 
     def test_english_commands(self):
         self.assertEqual(fastpath.match("open the calculator", ENTRIES)["acoes"][0]["tipo"], "abrir_app")
@@ -169,7 +174,7 @@ class EnglishTest(unittest.TestCase):
 
     def test_english_messages(self):
         self.assertEqual(guard.classify({"tipo": "comando", "cmd": "sudo ls"})[1], "needs root")
-        from marque import config
+        from omarvox import config
         self.assertEqual(config.label("local"), "Local model")
         self.assertIn("English", agent.build_prompt("hi")[:900])
 
@@ -287,7 +292,7 @@ class PipelineTest(unittest.TestCase):
     def setUp(self):
         import tempfile
         from unittest import mock
-        from marque import executor, paths, pipeline, state
+        from omarvox import executor, paths, pipeline, state
         self.pipeline, self.state = pipeline, state
         tmp = Path(tempfile.mkdtemp())
         self.patches = [mock.patch.multiple(
@@ -337,7 +342,7 @@ class PipelineTest(unittest.TestCase):
 
 class WakeSplitTest(unittest.TestCase):
     def test_split(self):
-        from marque.text import split_wake as _split
+        from omarvox.text import split_wake as _split
         # O padrão é só "Omarchy"; os demais nomes quem instala escolhe (aqui, os três antigos).
         def split_wake(value, names=("Omarchy", "Archy", "Marque")):
             return _split(value, list(names))
@@ -376,7 +381,7 @@ class SegmenterTest(unittest.TestCase):
             yield samples.tobytes()
 
     def test_cuts_one_segment_between_silences(self):
-        from marque.escuta import Segmenter
+        from omarvox.escuta import Segmenter
         seg = Segmenter()
         out = []
         for frame in list(self.frames(50, 40)) + list(self.frames(6000, 40)) + list(self.frames(50, 40)):
@@ -388,7 +393,7 @@ class SegmenterTest(unittest.TestCase):
         self.assertTrue(1.2 < seconds < 2.4, seconds)
 
     def test_silence_never_triggers(self):
-        from marque.escuta import Segmenter
+        from omarvox.escuta import Segmenter
         seg = Segmenter()
         self.assertFalse(any(seg.push(f) for f in self.frames(150, 300)))
 

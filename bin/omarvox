@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""marque: CLI do assistente de voz do Omarchy.
+"""omarvox: CLI do assistente de voz do Omarchy.
 
-  marque ouvir                     grava um pedido; para sozinho quando você se cala
-  marque parar                     termina a gravação agora
-  marque alternar                  ouvir ou parar, conforme o momento (atalho Super+F11)
-  marque texto "<pedido>"          mesmo fluxo, a partir de texto digitado
-  marque confirmar | cancelar      decide o plano que aguarda confirmação
-  marque fechar                    some com o aviso depois de pronto/erro
-  marque provedor [nome]           mostra ou troca o provedor de IA
-  marque provedores [testar]       lista os provedores; "testar" testa todos e atualiza os modelos
-  marque modelo <provedor> [nome]  escolhe o modelo do provedor (vazio = padrão)
-  marque ocultar <provedor>        esconde ou mostra o provedor no painel
-  marque nome [nome]               lista, liga ou desliga um nome de chamada (Omarchy, Archy, Marque…)
-  marque voz [liga|desliga|alterna] ativação pela palavra "Marque"
-  marque escuta                    laço da ativação por voz (serviço marque-escuta)
-  marque motor                     mantém o provedor de IA carregado (serviço marque-motor)
-  marque consumo [zerar]           tokens gastos por provedor e modelo (zerar recomeça a contagem)
-  marque config                    abre ~/.config/marque/config.json
-  marque status                    estado atual em JSON
+  omarvox ouvir                     grava um pedido; para sozinho quando você se cala
+  omarvox parar                     termina a gravação agora
+  omarvox alternar                  ouvir ou parar, conforme o momento (atalho Super+F11)
+  omarvox texto "<pedido>"          mesmo fluxo, a partir de texto digitado
+  omarvox confirmar | cancelar      decide o plano que aguarda confirmação
+  omarvox fechar                    some com o aviso depois de pronto/erro
+  omarvox provedor [nome]           mostra ou troca o provedor de IA
+  omarvox provedores [testar]       lista os provedores; "testar" testa todos e atualiza os modelos
+  omarvox modelo <provedor> [nome]  escolhe o modelo do provedor (vazio = padrão)
+  omarvox ocultar <provedor>        esconde ou mostra o provedor no painel
+  omarvox nome [nome]               lista, liga ou desliga um nome de chamada (Omarchy, Archy, Omarvox…)
+  omarvox voz [liga|desliga|alterna] ativação pela palavra "Omarvox"
+  omarvox escuta                    laço da ativação por voz (serviço omarvox-escuta)
+  omarvox motor                     mantém o provedor de IA carregado (serviço omarvox-motor)
+  omarvox consumo [zerar]           tokens gastos por provedor e modelo (zerar recomeça a contagem)
+  omarvox config                    abre ~/.config/omarvox/config.json
+  omarvox status                    estado atual em JSON
 """
 
 import json
@@ -29,7 +29,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from marque import config, pipeline, state  # noqa: E402
+from omarvox import config, pipeline, state  # noqa: E402
 
 COMMANDS = {
     "ouvir": pipeline.listen, "listen": pipeline.listen,
@@ -53,7 +53,7 @@ def main(argv):
         return 0
     if command in ("texto", "text"):
         if not args:
-            print("uso: marque texto \"<pedido>\"", file=sys.stderr)
+            print("uso: omarvox texto \"<pedido>\"", file=sys.stderr)
             return 2
         pipeline.text(" ".join(args))
         return 0
@@ -67,21 +67,21 @@ def main(argv):
             print(exc, file=sys.stderr)
             return 2
         state.refresh()
-        from marque import motor
+        from omarvox import motor
         motor.warm_up()
         return 0
     if command == "modelo":
         if len(args) < 1 or args[0] not in config.PROVIDERS:
-            print("uso: marque modelo <provedor> [modelo]  (sem modelo = padrão da CLI)", file=sys.stderr)
+            print("uso: omarvox modelo <provedor> [modelo]  (sem modelo = padrão da CLI)", file=sys.stderr)
             return 2
         config.save(f"modelos.{args[0]}", args[1] if len(args) > 1 else "")
         state.refresh()
-        from marque import motor
+        from omarvox import motor
         motor.warm_up()
         return 0
     if command == "ocultar":
         if len(args) < 1 or args[0] not in config.PROVIDERS:
-            print("uso: marque ocultar <provedor>  (alterna mostrar/esconder)", file=sys.stderr)
+            print("uso: omarvox ocultar <provedor>  (alterna mostrar/esconder)", file=sys.stderr)
             return 2
         hidden = list(config.load().get("ocultos") or [])
         hidden = [p for p in hidden if p != args[0]] if args[0] in hidden else hidden + [args[0]]
@@ -110,27 +110,27 @@ def main(argv):
         print(json.dumps(results, ensure_ascii=False, indent=2))
         return 0
     if command == "voz":
-        from marque import escuta
+        from omarvox import escuta
         action = args[0] if args else "status"
         if action not in ("liga", "desliga", "alterna", "status"):
-            print("uso: marque voz [liga|desliga|alterna]", file=sys.stderr)
+            print("uso: omarvox voz [liga|desliga|alterna]", file=sys.stderr)
             return 2
         active = escuta.service(action) if action != "status" else state.listener_active()
         print("ligada" if active else "desligada")
         return 0
     if command == "motor":
-        from marque import motor
+        from omarvox import motor
         motor.serve()
         return 0
     if command == "gravar":
-        from marque import gravador
+        from omarvox import gravador
         return gravador.run()
     if command == "escuta":
-        from marque import escuta
+        from omarvox import escuta
         escuta.run()
         return 0
     if command == "consumo":
-        from marque import consumo
+        from omarvox import consumo
         if args[:1] == ["zerar"]:
             consumo.reset()
             state.refresh()

@@ -4,11 +4,11 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Marque's bar icon. Click opens the panel (talk, wake word, AI provider,
+// Omarvox's bar icon. Click opens the panel (talk, wake word, AI provider,
 // settings); right-click starts or stops talking right away.
 BarWidget {
   id: root
-  moduleName: "io.github.andrecards.marque"
+  moduleName: "io.github.andrecards.omarvox"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -17,14 +17,14 @@ BarWidget {
   property string page: "main"
   function close() { popupOpen = false; page = "main" }
 
-  MarqueState { id: marque }
-  // Apelido para passar o estado a componentes que têm uma propriedade "marque".
-  readonly property var marqueState: marque
+  OmarvoxState { id: omarvox }
+  // Apelido para passar o estado a componentes que têm uma propriedade "omarvox".
+  readonly property var omarvoxState: omarvox
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   readonly property string fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-  readonly property bool talking: marque.phase === "ouvindo"
-  readonly property bool working: marque.busy || marque.phase === "confirmar" || marque.phase === "perguntar"
+  readonly property bool talking: omarvox.phase === "ouvindo"
+  readonly property bool working: omarvox.busy || omarvox.phase === "confirmar" || omarvox.phase === "perguntar"
 
   function glyph(phase) {
     switch (phase) {
@@ -40,25 +40,25 @@ BarWidget {
   }
 
   function statusLine() {
-    if (marque.phase !== "parado" && marque.phase !== "concluido" && marque.phase !== "erro")
-      return strings.t("phase." + marque.phase)
-    return marque.listening ? strings.t("panel.idle.wake") : strings.t("panel.idle.key")
+    if (omarvox.phase !== "parado" && omarvox.phase !== "concluido" && omarvox.phase !== "erro")
+      return strings.t("phase." + omarvox.phase)
+    return omarvox.listening ? strings.t("panel.idle.wake") : strings.t("panel.idle.key")
   }
 
   function sayHint() {
-    return strings.t("panel.shortcut").arg(marque.names.length ? marque.names[0] : "Omarchy")
+    return strings.t("panel.shortcut").arg(omarvox.names.length ? omarvox.names[0] : "Omarchy")
   }
 
   WidgetButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.glyph(marque.phase)
-    active: root.talking || marque.phase === "confirmar" || marque.phase === "erro"
-    dimmed: marque.busy
-    tooltipText: strings.t("tooltip").arg(marque.providerLabel)
+    text: root.glyph(omarvox.phase)
+    active: root.talking || omarvox.phase === "confirmar" || omarvox.phase === "erro"
+    dimmed: omarvox.busy
+    tooltipText: strings.t("tooltip").arg(omarvox.providerLabel)
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.RightButton) marque.run(["alternar"])
+      if (mouseButton === Qt.RightButton) omarvox.run(["alternar"])
       else root.popupOpen = !root.popupOpen
     }
   }
@@ -77,7 +77,7 @@ BarWidget {
       id: usagePage
       visible: root.page === "usage"
       width: parent.width
-      marque: root.marqueState
+      omarvox: root.omarvoxState
       catalog: strings
       fontFamily: root.fontFamily
       onBack: root.page = "main"
@@ -87,7 +87,7 @@ BarWidget {
       id: settings
       visible: root.page === "settings"
       width: parent.width
-      marque: root.marqueState
+      omarvox: root.omarvoxState
       catalog: strings
       fontFamily: root.fontFamily
       onBack: root.page = "main"
@@ -99,18 +99,18 @@ BarWidget {
       width: parent.width
       spacing: Style.space(10)
 
-      // Header: what Marque is doing, and the wake-word switch.
+      // Header: what Omarvox is doing, and the wake-word switch.
       PanelHero {
         id: hero
         width: column.width
-        title: "Marque"
+        title: "Omarvox"
         meta: root.statusLine()
-        detail: marque.providerLabel
+        detail: omarvox.providerLabel
         fontFamily: root.fontFamily
         iconComponent: Component {
           Text {
             textFormat: Text.PlainText
-            text: root.glyph(marque.phase)
+            text: root.glyph(omarvox.phase)
             color: root.talking ? Commons.Color.urgent : Commons.Color.accent
             font.family: root.fontFamily
             font.pixelSize: Style.font.display
@@ -119,12 +119,12 @@ BarWidget {
         trailingControl: Component {
           ToggleSwitch {
             id: wakeSwitch
-            checked: marque.listening
-            onToggled: marque.run(["voz", "alterna"])
+            checked: omarvox.listening
+            onToggled: omarvox.run(["voz", "alterna"])
 
             PanelToolTip {
               visible: wakeSwitch.containsMouse
-              text: marque.listening ? strings.t("panel.wake.off") : strings.t("panel.wake.on")
+              text: omarvox.listening ? strings.t("panel.wake.off") : strings.t("panel.wake.on")
               fontFamily: root.fontFamily
             }
           }
@@ -141,8 +141,8 @@ BarWidget {
         iconText: root.talking ? "󰙧" : (root.working ? "󰅚" : "󰍬")
         text: root.talking ? strings.t("panel.stop") : (root.working ? strings.t("panel.cancel") : strings.t("panel.talk"))
         onClicked: {
-          if (root.working && !root.talking) marque.run(["cancelar"])
-          else marque.run(["alternar"])
+          if (root.working && !root.talking) omarvox.run(["cancelar"])
+          else omarvox.run(["alternar"])
           if (!root.talking && !root.working) root.close()
         }
       }
@@ -169,11 +169,11 @@ BarWidget {
           fontSize: Style.font.caption
           iconText: "󰑐"
           iconSize: Style.font.body
-          iconSpinning: marque.probing
-          text: marque.probing ? strings.t("panel.testing") : strings.t("panel.test")
+          iconSpinning: omarvox.probing
+          text: omarvox.probing ? strings.t("panel.testing") : strings.t("panel.test")
           horizontalPadding: Style.space(8)
           verticalPadding: Style.space(3)
-          onClicked: if (!marque.probing) marque.run(["provedores", "testar"])
+          onClicked: if (!omarvox.probing) omarvox.run(["provedores", "testar"])
         }
       }
 
@@ -182,20 +182,20 @@ BarWidget {
         spacing: Style.space(2)
 
         Repeater {
-          model: marque.visibleProviders
+          model: omarvox.visibleProviders
           delegate: ProviderRow {
             required property var modelData
             provider: modelData
             width: column.width
-            selected: marque.provider === String(modelData.id)
+            selected: omarvox.provider === String(modelData.id)
             catalog: strings
             fontFamily: root.fontFamily
-            onPicked: marque.run(["provedor", String(modelData.id)])
+            onPicked: omarvox.run(["provedor", String(modelData.id)])
           }
         }
 
         Text {
-          visible: marque.visibleProviders.length === 0
+          visible: omarvox.visibleProviders.length === 0
           width: column.width
           textFormat: Text.PlainText
           text: strings.t("panel.noProviders")
@@ -220,11 +220,11 @@ BarWidget {
           anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
-          text: marque.heard !== "" ? "“" + marque.heard + "”" : root.sayHint()
+          text: omarvox.heard !== "" ? "“" + omarvox.heard + "”" : root.sayHint()
           color: Util.alpha(Commons.Color.popups.text, 0.55)
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
-          font.italic: marque.heard !== ""
+          font.italic: omarvox.heard !== ""
           elide: Text.ElideRight
         }
 
@@ -245,7 +245,7 @@ BarWidget {
             tooltipText: strings.t("panel.history")
             fontFamily: root.fontFamily
             onClicked: {
-              Quickshell.execDetached(["uwsm-app", "--", "xdg-terminal-exec", "less", "+G", marque.historyFile])
+              Quickshell.execDetached(["uwsm-app", "--", "xdg-terminal-exec", "less", "+G", omarvox.historyFile])
               root.close()
             }
           }

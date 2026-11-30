@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "io.github.andrecards.marque",
-  "name": "Marque",
+  "id": "io.github.andrecards.omarvox",
+  "name": "Omarvox Assistant",
   "version": "0.1.0",
   "author": "andrecards",
   "license": "MIT",
@@ -14,7 +14,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "Marque",
+    "displayName": "Omarvox Assistant",
     "description": "Voice assistant: click to talk, right-click to pick the AI provider.",
     "category": "Tools",
     "allowMultiple": false,
