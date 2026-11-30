@@ -8,9 +8,11 @@ Duas partes pequenas:
 * `handle()`: aceita APENAS `texto <pedido>` e `status`, sem passar nada por
   shell, e devolve (código de saída, dicionário JSON).
 
-Códigos de saída (estáveis): 0 ok · 1 falha · 2 uso inválido ·
-3 aguardando confirmação ou resposta no PC · 4 bloqueado pelo guard ·
-5 ocupado · 6 sem resultado (o estado não mudou ou deu tempo esgotado).
+Códigos de saída (estáveis; os mesmos de `marque texto`, que os decide):
+0 ok · 1 falha · 2 uso inválido · 3 aguardando confirmação ou resposta no PC ·
+4 bloqueado pelo guard · 5 ocupado (outro pedido em andamento) ·
+6 sem resultado (recusado pelo modo remoto, ou tempo esgotado).
+O código vem do filho; o estado só enfeita o JSON, nunca decide.
 """
 
 import json
@@ -20,7 +22,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from . import guard, state
+from . import ambiente, guard, state
 
 ENV = "MARQUE_ORIGEM"
 REMOTE = "remoto"
@@ -28,12 +30,14 @@ REMOTE = "remoto"
 OK, FAIL, USAGE, WAITING, BLOCKED, BUSY, NO_RESULT = 0, 1, 2, 3, 4, 5, 6
 
 MAX_REQUEST = 500        # caracteres do pedido
-MAX_OUTPUT = 1000        # caracteres da mensagem devolvida
+MAX_REQUEST_BYTES = 1024  # e bytes em UTF-8 (o que vale é o menor dos dois)
+MAX_OUTPUT = 1000        # caracteres da mensagem devolvida (README: o mesmo número)
 TIMEOUT = 300            # segundos para o `marque texto` terminar
 # Sem uso em linguagem natural; fecham a porta para entradas com cara de shell.
-FORBIDDEN = frozenset("`$;|<>\\")
-BUSY_PHASES = frozenset({state.LISTENING, state.TRANSCRIBING, state.THINKING,
-                         state.EXECUTING, state.CONFIRM, state.ASK})
+# "?" e "!" ficam de fora de propósito: pontuação comum e sem efeito sem shell.
+FORBIDDEN = frozenset("`$;|&<>(){}*\\")
+RESULTS = {OK: "ok", FAIL: "erro", WAITING: "aguardando", BLOCKED: "bloqueado", BUSY: "ocupado",
+           NO_RESULT: "sem_resultado"}
 MARQUE_BIN = Path(__file__).resolve().parent.parent / "bin" / "marque"
 
 
@@ -64,37 +68,28 @@ def parse(original):
     if command == "texto":
         if not rest:
             raise Refused("uso: texto <pedido>")
-        if len(rest) > MAX_REQUEST:
-            raise Refused(f"pedido longo demais (máximo {MAX_REQUEST} caracteres)")
+        if len(rest) > MAX_REQUEST or len(rest.encode("utf-8", "replace")) > MAX_REQUEST_BYTES:
+            raise Refused(f"pedido longo demais (máximo {MAX_REQUEST} caracteres e {MAX_REQUEST_BYTES} bytes)")
         if FORBIDDEN & set(rest):
-            raise Refused("o pedido tem caractere de shell não aceito ( ` $ ; | < > \\ )")
+            raise Refused("o pedido tem caractere de shell não aceito ( ` $ ; | & < > ( ) { } * \\ )")
         return "texto", rest
     raise Refused("comando não permitido; use: texto <pedido> | status")
 
 
 def view(data):
-    """Recorte seguro do estado: fase, mensagem e ações com risco e motivo."""
-    actions = [{"descricao": str(a.get("descricao", "")), "risco": a.get("risco", ""), "motivo": a.get("motivo", "")}
-               for a in data.get("acoes") or [] if isinstance(a, dict)]
+    """Recorte seguro do estado: fase, mensagem e ações com risco e motivo.
+    Aceita qualquer coisa que esteja no state.json (corrompido, tipos errados)."""
+    data = data if isinstance(data, dict) else {}
+    raw = data.get("acoes")
+    actions = [{"descricao": str(a.get("descricao", "")), "risco": str(a.get("risco", "")),
+                "motivo": str(a.get("motivo", ""))} for a in (raw if isinstance(raw, list) else [])
+               if isinstance(a, dict)]
     risks = [a["risco"] for a in actions]
-    reason = ""
-    if risks:
-        worst = guard.worst([r for r in risks if r in (guard.LOW, guard.MEDIUM, guard.HIGH, guard.BLOCKED)])
-        reason = next((a["motivo"] for a in actions if a["risco"] == worst and worst != guard.LOW), "")
-    return {"fase": data.get("fase") or state.IDLE, "mensagem": str(data.get("mensagem") or "")[:MAX_OUTPUT],
+    known = [r for r in risks if r in (guard.LOW, guard.MEDIUM, guard.HIGH, guard.BLOCKED)]
+    worst = guard.worst(known)
+    reason = next((a["motivo"] for a in actions if a["risco"] == worst and worst != guard.LOW), "")
+    return {"fase": str(data.get("fase") or state.IDLE), "mensagem": str(data.get("mensagem") or "")[:MAX_OUTPUT],
             "acoes": actions, "riscos": risks, "motivo": reason}
-
-
-def outcome(data):
-    """(código, resultado) de um estado final do pedido."""
-    phase, risks = data.get("fase"), view(data)["riscos"]
-    if phase == state.DONE:
-        return OK, "ok"
-    if phase in (state.CONFIRM, state.ASK):
-        return WAITING, "aguardando"
-    if phase == state.ERROR:
-        return (BLOCKED, "bloqueado") if guard.BLOCKED in risks else (FAIL, "erro")
-    return NO_RESULT, "sem_resultado"
 
 
 def _payload(code, result, data=None, **extra):
@@ -104,45 +99,30 @@ def _payload(code, result, data=None, **extra):
     return code, body
 
 
-def _env():
-    """Ambiente do filho: modo remoto ligado e o mínimo de sessão que uma
-    conexão SSH não traz (para o aviso no PC funcionar)."""
-    env = {k: v for k, v in os.environ.items() if k != "SSH_ORIGINAL_COMMAND"}
-    env[ENV] = REMOTE
-    runtime = env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    bus = Path(runtime) / "bus"
-    if "DBUS_SESSION_BUS_ADDRESS" not in env and bus.exists():
-        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
-    return env
-
-
 def _run_text(request, marque_bin, runner, timeout):
-    current = state.read()
-    if state.load_pending() or current.get("fase") in BUSY_PHASES:
-        return _payload(BUSY, "ocupado", current or {"fase": state.IDLE},
-                        erro="há um pedido em andamento ou aguardando no PC; tente depois")
-    before = current.get("seq")
-    argv = [sys.executable, str(marque_bin), "texto", request]  # lista: nunca passa por shell
-    env = _env()
+    """Roda `marque texto` no modo remoto. O código de saída do filho é a decisão:
+    nenhum pré-check de estado (seria uma janela entre checar e agir)."""
+    argv = [sys.executable, "-I", str(marque_bin), "texto", request]  # lista: nunca passa por shell
+    env = ambiente.child_env()
+    env[ENV] = REMOTE  # sempre por último
     try:
         proc = runner(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         local = {k: v for k, v in env.items() if k != ENV}  # limpeza do próprio pedido: não é remota
-        runner([sys.executable, str(marque_bin), "cancelar"], env=local, stdin=subprocess.DEVNULL,
+        runner([sys.executable, "-I", str(marque_bin), "cancelar"], env=local, stdin=subprocess.DEVNULL,
                capture_output=True, text=True, timeout=30, check=False)
         return _payload(NO_RESULT, "tempo_esgotado", state.read(), erro=f"sem resposta em {timeout}s; pedido cancelado")
     except OSError as exc:
         return _payload(FAIL, "erro", erro=f"não consegui rodar o marque: {type(exc).__name__}")
-    if proc.returncode == BUSY:
-        return _payload(BUSY, "ocupado", state.read(), erro="já havia um pedido em andamento")
-    if proc.returncode != 0:
-        return _payload(FAIL, "erro", erro=(proc.stderr or "").strip()[-300:] or f"marque saiu com {proc.returncode}")
-    after = state.read()
-    if not after or after.get("seq") == before:
-        return _payload(NO_RESULT, "sem_resultado", after or None,
-                        erro="o pedido não gerou resultado (recusado pelo modo remoto?)")
-    code, result = outcome(after)
-    return _payload(code, result, after)
+    code = proc.returncode
+    if code not in RESULTS:  # 2 (uso) ou qualquer outro valor inesperado do filho
+        return _payload(FAIL, "erro", erro=(proc.stderr or "").strip()[-300:] or f"marque saiu com {code}")
+    extra = {}
+    if code == BUSY:
+        extra["erro"] = "já há um pedido em andamento; nada foi perdido, tente depois"
+    elif code == NO_RESULT:
+        extra["erro"] = "recusado pelo modo remoto: o PC espera uma resposta ou confirmação sua"
+    return _payload(code, RESULTS[code], state.read(), **extra)
 
 
 def handle(original, marque_bin=MARQUE_BIN, runner=subprocess.run, timeout=TIMEOUT):

@@ -15,6 +15,8 @@ HYPR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 # 1. Copia o plugin (sem testes nem arquivos de desenvolvimento).
 [[ -L "$DEST" ]] && rm "$DEST"
 mkdir -p "$DEST"
+# Histórico e consumo ficam em pasta só sua (0700); o Marque cria os arquivos com 0600.
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/marque" && chmod 700 "${XDG_STATE_HOME:-$HOME/.local/state}/marque"
 rsync -a --delete \
   --exclude tests --exclude .git --exclude __pycache__ --exclude instalar.sh \
   --exclude "README*.md" --exclude hypr --exclude systemd \

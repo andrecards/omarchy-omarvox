@@ -6,8 +6,9 @@ A URL e o segredo de assinatura ficam num arquivo próprio
     OPENBOT_WEBHOOK_URL=https://...
     OPENBOT_WEBHOOK_SECRET=...
 
-O arquivo é recusado (falha fechada) se for link simbólico, não for do seu
-usuário, tiver permissão além de 0600, ou estiver dentro de um repositório git.
+O arquivo é recusado (falha fechada) se for link simbólico (ele ou a pasta), não for do
+seu usuário, tiver mais de um link físico, permissão além de 0600, ou estiver dentro de
+um repositório git. Nada é corrigido em silêncio: a mensagem traz o comando.
 Nem a URL nem o segredo entram em argv, log ou mensagem de erro.
 
 Envio: POST JSON {"type", "occurredAt", "data": {"payload": tarefa}} com
@@ -15,12 +16,14 @@ x-openbot-timestamp, x-openbot-delivery-id e x-openbot-signature, que é
 "sha256=" + HMAC-SHA256 em hex de "<timestamp>.<delivery-id>.<corpo exato>".
 """
 
+import errno
 import hashlib
 import hmac
 import http.client
 import json
 import os
 import secrets
+import shlex
 import stat
 import sys
 import time
@@ -53,32 +56,65 @@ def env_path():
     return Path(os.environ.get(ENV_PATH) or paths.CONFIG_DIR / "openbot.env")
 
 
+def _under(path, root):
+    try:
+        return Path(path).resolve().is_relative_to(Path(root).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def _inside_repository(path):
-    return any((parent / ".git").exists() for parent in path.resolve().parents)
+    """Dentro de um repositório git: algum pai tem `.git`, ou o ambiente (GIT_DIR,
+    GIT_WORK_TREE) aponta um repositório que contém o arquivo."""
+    resolved = path.resolve()
+    if any((parent / ".git").exists() for parent in resolved.parents):
+        return True
+    git_dir, work_tree = os.environ.get("GIT_DIR"), os.environ.get("GIT_WORK_TREE")
+    if git_dir and _under(resolved, git_dir):
+        return True
+    if work_tree and _under(resolved, work_tree):
+        return True
+    # GIT_DIR sem GIT_WORK_TREE: a árvore de trabalho é a pasta atual.
+    return bool(git_dir and not work_tree and _under(resolved, Path.cwd()))
+
+
+def _fix_hint(path):
+    return f"chmod 600 {shlex.quote(str(path))}"
 
 
 def _read_secure(path):
-    """Lê o arquivo de credenciais depois de validar tudo, pelo mesmo descritor
-    (sem janela entre conferir e ler)."""
+    """Lê o arquivo de credenciais depois de validar tudo por descritor: a pasta é
+    aberta com O_DIRECTORY|O_NOFOLLOW e o arquivo com O_NOFOLLOW relativo a ela, então
+    trocar por link entre conferir e ler não funciona. Falha fechada, sem corrigir nada."""
     try:
-        if stat.S_ISLNK(os.lstat(path).st_mode):
-            raise OpenbotError("o arquivo de credenciais não pode ser link simbólico", CONFIG)
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        raise OpenbotError("arquivo de credenciais não encontrado: crie com chmod 600 (veja o README)", CONFIG)
+        raise OpenbotError("pasta do arquivo de credenciais não encontrada: crie e use chmod 700", CONFIG) from None
     except OSError as exc:
-        raise OpenbotError(f"não consegui abrir o arquivo de credenciais ({type(exc).__name__})", CONFIG)
+        why = "é link simbólico ou não é pasta" if exc.errno in (errno.ELOOP, errno.ENOTDIR) else type(exc).__name__
+        raise OpenbotError(f"não consegui abrir a pasta do arquivo de credenciais ({why})", CONFIG) from None
+    fd = None
     try:
+        folder = os.fstat(dir_fd)
+        if folder.st_uid != os.getuid() or folder.st_mode & 0o022:
+            raise OpenbotError("a pasta do arquivo de credenciais precisa ser sua e sem escrita para outros", CONFIG)
+        try:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        except FileNotFoundError:
+            raise OpenbotError("arquivo de credenciais não encontrado: crie com chmod 600 (veja o README)", CONFIG) from None
+        except OSError as exc:
+            why = "não pode ser link simbólico" if exc.errno == errno.ELOOP else type(exc).__name__
+            raise OpenbotError(f"não consegui abrir o arquivo de credenciais ({why})", CONFIG) from None
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise OpenbotError("o arquivo de credenciais não é um arquivo comum", CONFIG)
         if info.st_uid != os.getuid():
             raise OpenbotError("o arquivo de credenciais precisa ser do seu usuário", CONFIG)
+        if info.st_nlink != 1:
+            raise OpenbotError("o arquivo de credenciais tem mais de um link físico (hardlink)", CONFIG)
         if info.st_mode & 0o177:
-            raise OpenbotError("permissão do arquivo de credenciais muito aberta: use chmod 600", CONFIG)
-        parent = os.stat(path.parent)
-        if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
-            raise OpenbotError("a pasta do arquivo de credenciais precisa ser sua e sem escrita para outros", CONFIG)
+            raise OpenbotError(f"permissão do arquivo de credenciais muito aberta ({stat.S_IMODE(info.st_mode):04o}); "
+                               f"corrija com: {_fix_hint(path)}", CONFIG)
         if _inside_repository(path):
             raise OpenbotError("o arquivo de credenciais não pode ficar dentro de um repositório git", CONFIG)
         with os.fdopen(fd, "r", encoding="utf-8") as handle:
@@ -89,6 +125,7 @@ def _read_secure(path):
     finally:
         if fd is not None:
             os.close(fd)
+        os.close(dir_fd)
 
 
 def parse_env(text):

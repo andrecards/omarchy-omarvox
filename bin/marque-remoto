@@ -1,11 +1,13 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """marque-remoto: entrada SSH do Marque, para `command=` forçado em authorized_keys.
 
 Lê só $SSH_ORIGINAL_COMMAND e aceita apenas `texto <pedido>` e `status`.
 Responde uma linha de JSON; o código de saída diz o resultado:
-0 ok · 1 falha · 2 uso inválido · 3 aguardando confirmação/resposta no PC ·
-4 bloqueado pelo guard · 5 ocupado · 6 sem resultado.
+0 feito · 1 falhou · 2 uso inválido · 3 aguardando você no PC (confirmação/pergunta) ·
+4 bloqueado pelo guard · 5 ocupado (outro pedido em andamento) ·
+6 sem resultado (recusado pelo modo remoto, ou tempo esgotado).
 Confirmar e cancelar não existem aqui: isso é feito no PC.
+(`python3 -I` no shebang: o interpretador ignora PYTHON* e o site do usuário.)
 """
 
 import sys
@@ -13,6 +15,10 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from marque import ambiente  # noqa: E402
+
+ambiente.sanitize_current()  # antes de importar o resto, que lê XDG_RUNTIME_DIR
 
 from marque import remoto  # noqa: E402
 

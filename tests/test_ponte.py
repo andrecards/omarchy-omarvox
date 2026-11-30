@@ -25,7 +25,7 @@ os.environ["MARQUE_LANGUAGE"] = "pt-BR"
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from marque import agent, auditoria, executor, guard, openbot, paths, pipeline, remoto, state  # noqa: E402
+from marque import agent, ambiente, auditoria, executor, guard, openbot, paths, pipeline, remoto, state  # noqa: E402
 
 SECRET = "segredo-ficticio-0123456789abcdef"  # exemplo fictício
 
@@ -139,7 +139,9 @@ class ParseTest(unittest.TestCase):
             "", "   ", None, "texto", "texto   ", "status; id", "status extra", "status\nid",
             "texto abra\nsudo reboot", "texto abra\x00x", "texto $(id)", "texto `id`", "texto ${HOME}",
             "texto abra; rm -rf ~", "texto abra | sh", "texto abra > /etc/x", "texto a\\nb",
-            "texto abra\tx", "texto abra‮x", "texto " + "a" * (remoto.MAX_REQUEST + 1),
+            "texto abra\tx", "texto abra\u202ex", "texto " + "a" * (remoto.MAX_REQUEST + 1),
+            "texto abra && id", "texto abra & id", "texto (id)", "texto {id,ls}", "texto ls *", "texto a)b",
+            "texto " + "😀" * 300,  # 300 caracteres, mas 1200 bytes
             "sudo reboot", "sudo texto x", "confirmar", "cancelar", "ouvir", "config", "bash -c id",
             "'status'", '"texto" x', "TEXTO x", "texto;id", "texto\tx", "-h", "../bin/marque texto x",
             "statusx", "textox abra", "/bin/sh", "eval texto x", "env X=1 status",
@@ -147,6 +149,22 @@ class ParseTest(unittest.TestCase):
         for command in hostile:
             with self.subTest(command=command), self.assertRaises(remoto.Refused):
                 remoto.parse(command)
+
+    def test_natural_punctuation_is_kept_and_limits_are_by_chars_and_bytes(self):
+        self.assertEqual(remoto.parse("texto que horas são?")[1], "que horas são?")
+        self.assertEqual(remoto.parse("texto abra o brave!")[1], "abra o brave!")
+        self.assertEqual(remoto.parse("texto " + "ã" * 400)[1], "ã" * 400)  # 800 bytes: cabe
+        self.assertEqual(remoto.parse("texto " + "a" * remoto.MAX_REQUEST)[1], "a" * remoto.MAX_REQUEST)
+        with self.assertRaises(remoto.Refused):  # 3 bytes por caractere: passa em caracteres, falha em bytes
+            remoto.parse("texto " + "€" * 400)
+
+    def test_readmes_list_exactly_the_forbidden_characters_and_the_limits(self):
+        listed = " ".join(sorted(remoto.FORBIDDEN))
+        for name in ("README.md", "README.pt-BR.md"):
+            text = (ROOT / name).read_text()
+            self.assertIn(listed, text, name)
+            self.assertIn(str(remoto.MAX_OUTPUT), text, name)
+            self.assertIn(str(remoto.MAX_REQUEST_BYTES), text, name)
 
     def test_refusal_does_not_run_anything(self):
         runner = mock.Mock()
@@ -163,6 +181,18 @@ class GuardRemoteTest(unittest.TestCase):
         self.assertEqual(guard.classify(action)[0], guard.MEDIUM)
         self.assertEqual(guard.classify(action, remote=True)[0], guard.HIGH)
         self.assertIn("remoto", guard.classify(action, remote=True)[1])
+
+    def test_abrir_url_needs_confirmation_only_when_remote(self):
+        url = {"tipo": "abrir_url", "url": "https://exemplo.com/a?b=1"}
+        self.assertEqual(guard.classify(url)[0], guard.LOW)
+        self.assertEqual(guard.classify(url, remote=True)[0], guard.HIGH)
+        bad = {"tipo": "abrir_url", "url": "file:///etc/passwd"}
+        self.assertEqual(guard.classify(bad, remote=True)[0], guard.BLOCKED)
+
+    def test_low_app_and_system_stay_low_in_both_modes(self):
+        for action in ({"tipo": "abrir_app", "app": "brave"}, {"tipo": "sistema", "argv": ["x"]}):
+            for remote in (False, True):
+                self.assertEqual(guard.classify(action, remote=remote)[0], guard.LOW)
 
     def test_other_levels_do_not_change(self):
         for action, level in [({"tipo": "comando", "cmd": "sudo ls"}, guard.BLOCKED),
@@ -183,17 +213,19 @@ class RemoteFlowTest(TempCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def ask(self, action_or_none, request="faça algo qualquer"):
+    def ask(self, action_or_none, request="faça algo qualquer", plan_kwargs=None, **overrides):
         actions = [] if action_or_none is None else [action_or_none]
-        plan = {"resposta": "ok", "pergunta": None, "acoes": actions}
+        plan = {"resposta": "ok", "pergunta": None, "acoes": actions, **overrides}
+        plan_kwargs = plan_kwargs or {"return_value": (plan, "falso")}
 
         def runner(argv, env, **kwargs):
             self.assertEqual(env[remoto.ENV], "remoto")
-            self.assertEqual(argv[2:], ["texto", request])
+            self.assertEqual(argv[1:4], ["-I", str(remoto.MARQUE_BIN), "texto"])
+            self.assertEqual(argv[4], request)
             with mock.patch.dict(os.environ, {remoto.ENV: env[remoto.ENV]}), \
-                    mock.patch.object(agent, "plan_with_fallback", return_value=(plan, "falso")):
-                ran = pipeline.text(argv[3])
-            return subprocess.CompletedProcess(argv, 0 if ran else 5, "", "")
+                    mock.patch.object(agent, "plan_with_fallback", **plan_kwargs):
+                code = pipeline.text(argv[4])
+            return subprocess.CompletedProcess(argv, code, "", "")
 
         return remoto.handle("texto " + request, runner=runner)
 
@@ -205,14 +237,14 @@ class RemoteFlowTest(TempCase):
         self.assertEqual(self.ran, [])
         self.assertEqual(state.load_pending()["origem"], "remoto")
 
-    def test_high_risk_waits_and_blocks_new_remote_requests(self):
+    def test_pending_confirmation_makes_new_remote_request_exit_6_without_touching_it(self):
         code, _ = self.ask({"tipo": "comando", "cmd": "rm ~/x", "descricao": "apagar"})
         self.assertEqual(code, remoto.WAITING)
-        runner = mock.Mock()
-        code, body = remoto.handle("texto outra coisa", runner=runner)
-        self.assertEqual((code, body["resultado"]), (remoto.BUSY, "ocupado"))
-        runner.assert_not_called()
+        code, body = self.ask(None, request="outra coisa")
+        self.assertEqual((code, body["resultado"], body["fase"]), (remoto.NO_RESULT, "sem_resultado", "confirmar"))
+        self.assertIn("modo remoto", body["erro"])
         self.assertEqual(self.ran, [])
+        self.assertIsNotNone(state.load_pending())
 
     def test_remote_cannot_confirm_or_cancel_what_waits(self):
         self.ask({"tipo": "comando", "cmd": "rm ~/x", "descricao": "apagar"})
@@ -254,32 +286,41 @@ class RemoteFlowTest(TempCase):
         self.assertEqual(len(self.ran), 1)
         self.assertEqual(body["riscos"], ["baixo"])
 
-    def test_busy_phase_is_reported_not_lost(self):
-        state.write(state.THINKING, "pensando", "x")
-        runner = mock.Mock()
-        code, body = remoto.handle("texto abra o brave", runner=runner)
-        self.assertEqual((code, body["resultado"]), (remoto.BUSY, "ocupado"))
-        runner.assert_not_called()
+    def test_no_state_precheck_the_child_decides(self):
+        state.write(state.THINKING, "pensando", "x")  # antes isto virava "ocupado" por um pré-check não atômico
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        code, _ = remoto.handle("texto abra o brave", runner=runner)
+        runner.assert_called_once()
+        self.assertEqual(code, remoto.OK)
 
     def test_lock_taken_between_check_and_run_is_busy(self):
         with pipeline._Lock() as acquired:
             self.assertTrue(acquired)
-            self.assertFalse(pipeline.text("qualquer"))  # antes: descartado em silêncio
+            self.assertEqual(pipeline.text("qualquer"), remoto.BUSY)  # antes: descartado em silêncio
             code, body = self.ask(None)
         self.assertEqual((code, body["resultado"]), (remoto.BUSY, "ocupado"))
 
-    def test_no_state_change_means_no_result(self):
-        state.write(state.DONE, "antigo", "")
-        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+    def test_exit_code_comes_from_the_child_for_every_value(self):
+        expected = {0: (0, "ok"), 1: (1, "erro"), 3: (3, "aguardando"), 4: (4, "bloqueado"), 5: (5, "ocupado"),
+                    6: (6, "sem_resultado"), 2: (1, "erro"), 7: (1, "erro"), 139: (1, "erro")}
+        for rc, want in expected.items():
+            with self.subTest(rc=rc):
+                runner = mock.Mock(return_value=subprocess.CompletedProcess([], rc, "", ""))
+                code, body = remoto.handle("texto abra", runner=runner)
+                self.assertEqual((code, body["resultado"]), want)
+
+    def test_unexpected_child_failure_shows_stderr_tail(self):
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 7, "", "falha x"))
         code, body = remoto.handle("texto abra", runner=runner)
-        self.assertEqual((code, body["resultado"]), (remoto.NO_RESULT, "sem_resultado"))
+        self.assertEqual(code, remoto.FAIL)
+        self.assertIn("falha x", body["erro"])
 
     def test_timeout_cancels_own_request(self):
         calls = []
 
         def runner(argv, **kwargs):
-            calls.append((argv[2], kwargs["env"].get(remoto.ENV)))
-            if argv[2] == "texto":
+            calls.append((argv[3], kwargs["env"].get(remoto.ENV)))
+            if argv[3] == "texto":
                 raise subprocess.TimeoutExpired(argv, 1)
             return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -287,11 +328,9 @@ class RemoteFlowTest(TempCase):
         self.assertEqual((code, body["resultado"]), (remoto.NO_RESULT, "tempo_esgotado"))
         self.assertEqual(calls, [("texto", "remoto"), ("cancelar", None)])
 
-    def test_failure_of_marque_is_reported(self):
-        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "Traceback boom"))
-        code, body = remoto.handle("texto abra", runner=runner)
+    def test_runner_oserror_is_reported_not_raised(self):
+        code, body = remoto.handle("texto abra", runner=mock.Mock(side_effect=FileNotFoundError("x")))
         self.assertEqual((code, body["resultado"]), (remoto.FAIL, "erro"))
-        self.assertIn("boom", body["erro"])
 
     def test_status_is_read_only(self):
         state.write(state.DONE, "Feito", "oi", [{"descricao": "d", "risco": "baixo", "motivo": "m"}])
@@ -418,7 +457,47 @@ class CredentialsTest(unittest.TestCase):
 
     def test_other_owner_is_refused(self):
         with mock.patch.object(openbot.os, "getuid", return_value=os.getuid() + 1):
-            self.refused("seu usuário")
+            self.refused()  # a pasta (conferida primeiro) e o arquivo são "de outro dono"
+
+    def test_symlinked_folder_is_refused(self):
+        real = self.tmp / "real"
+        real.mkdir(mode=0o700)
+        (real / "openbot.env").write_text(self.path.read_text())
+        (real / "openbot.env").chmod(0o600)
+        link = self.tmp / "link"
+        link.symlink_to(real)
+        with self.assertRaises(openbot.OpenbotError) as ctx:
+            openbot.load_credentials(link / "openbot.env")
+        self.assertIn("link simbólico", str(ctx.exception))
+        self.assertEqual(ctx.exception.code, openbot.CONFIG)
+
+    def test_hardlink_is_refused(self):
+        os.link(self.path, self.tmp / "copia.env")
+        self.refused("hardlink")
+
+    def test_mode_message_gives_the_exact_fix_and_changes_nothing(self):
+        self.path.chmod(0o644)
+        with self.assertRaises(openbot.OpenbotError) as ctx:
+            openbot.load_credentials(self.path)
+        self.assertIn(f"chmod 600 {self.path}", str(ctx.exception))
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)  # não corrige em silêncio
+
+    def test_file_symlink_is_refused_even_when_target_is_fine(self):
+        real = self.tmp / "alvo.env"
+        real.write_text(self.path.read_text())
+        real.chmod(0o600)
+        self.path.unlink()
+        self.path.symlink_to(real)
+        self.refused("link simbólico")
+
+    def test_git_environment_variables_count_as_repository(self):
+        elsewhere = Path(tempfile.mkdtemp())
+        for env in ({"GIT_WORK_TREE": str(self.tmp)}, {"GIT_DIR": str(self.tmp)},
+                    {"GIT_DIR": str(elsewhere / "x.git"), "GIT_WORK_TREE": str(self.tmp.parent)}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.refused("repositório")
+        with mock.patch.dict(os.environ, {"GIT_WORK_TREE": str(elsewhere), "GIT_DIR": str(elsewhere / ".git")}):
+            self.assertEqual(openbot.load_credentials(self.path)[1], SECRET)
 
     def test_writable_directory_is_refused(self):
         self.tmp.chmod(0o777)
@@ -631,6 +710,428 @@ class OpenbotCommandTest(TempCase):
         """O comando só recebe a tarefa; a URL e o segredo vêm do arquivo."""
         self.assertNotIn(SECRET, " ".join(sys.argv))
         self.assertNotIn(SECRET, "".join(os.environ.values()))
+
+
+class ChildEnvTest(unittest.TestCase):
+    HOSTILE = {"LD_PRELOAD": "/tmp/x.so", "LD_LIBRARY_PATH": "/tmp", "PYTHONPATH": "/tmp/evil",
+               "PYTHONSTARTUP": "/tmp/x.py", "PYTHONHOME": "/tmp", "BASH_ENV": "/tmp/x.sh", "ENV": "/tmp/x.sh",
+               "IFS": "x", "GIT_DIR": "/tmp/g", "GIT_WORK_TREE": "/tmp", "XDG_STATE_HOME": "/tmp/s",
+               "XDG_CONFIG_HOME": "/tmp/c", "SSH_ORIGINAL_COMMAND": "texto x", "MARQUE_ORIGEM": "voz",
+               "EDITOR": "/tmp/x", "PATH": "/tmp/evilbin:/usr/bin"}
+    ALLOWED = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+               "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "MARQUE_ORIGEM"}
+
+    def test_child_env_is_an_allowlist(self):
+        with mock.patch.dict(os.environ, self.HOSTILE):
+            env = ambiente.child_env()
+        self.assertFalse(set(env) - self.ALLOWED - {k for k in env if k.startswith("LC_")}, set(env))
+        self.assertNotIn("/tmp/evilbin", env["PATH"])
+        self.assertTrue(env["PATH"].endswith("/usr/local/bin:/usr/bin:/bin"))
+
+    def test_locale_values_are_validated(self):
+        env = ambiente.child_env({"LANG": "pt_BR.UTF-8", "LC_ALL": "x;rm -rf ~", "LC_TIME": "en_US.UTF-8",
+                                  "WAYLAND_DISPLAY": "wayland-1", "HYPRLAND_INSTANCE_SIGNATURE": "a b;c"})
+        self.assertEqual((env["LANG"], env["LC_TIME"], env["WAYLAND_DISPLAY"]), ("pt_BR.UTF-8", "en_US.UTF-8", "wayland-1"))
+        self.assertNotIn("LC_ALL", env)
+        self.assertNotIn("HYPRLAND_INSTANCE_SIGNATURE", env)
+
+    def test_hostile_environment_never_reaches_the_child(self):
+        tmp = Path(tempfile.mkdtemp())
+        out = tmp / "env.json"
+        fake = tmp / "fake_marque.py"
+        fake.write_text("import json, os, sys\nopen(%r, 'w').write(json.dumps({'env': dict(os.environ),"
+                        " 'isolated': sys.flags.isolated, 'argv': sys.argv[1:]}))\n" % str(out))
+        with mock.patch.dict(os.environ, self.HOSTILE):
+            code, _ = remoto.handle("texto abra o brave", marque_bin=fake, runner=subprocess.run)
+        got = json.loads(out.read_text())
+        self.assertEqual(code, remoto.OK)
+        self.assertEqual(got["argv"], ["texto", "abra o brave"])
+        self.assertEqual(got["isolated"], 1)  # python -I: ignora PYTHON* e o site do usuário
+        self.assertEqual(got["env"]["MARQUE_ORIGEM"], "remoto")
+        extra = set(got["env"]) - self.ALLOWED
+        self.assertFalse({k for k in extra if not k.startswith("LC_")}, extra)
+        for bad in ("LD_PRELOAD", "PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV", "IFS", "GIT_DIR", "XDG_STATE_HOME"):
+            self.assertNotIn(bad, got["env"])
+
+    def test_real_entry_script_ignores_hostile_pythonpath(self):
+        tmp = Path(tempfile.mkdtemp())
+        evil, marker = tmp / "evil", tmp / "pwned"
+        evil.mkdir()
+        (evil / "json.py").write_text(f"open({str(marker)!r}, 'w').write('x')\n")  # `import json` do atacante
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": str(evil), "SSH_ORIGINAL_COMMAND": "status",
+               "XDG_RUNTIME_DIR": str(tmp / "run"), "XDG_STATE_HOME": str(tmp / "st"), "MARQUE_LANGUAGE": "pt-BR"}
+        result = subprocess.run([str(ROOT / "bin" / "marque-remoto")], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_runtime_dir_validation(self):
+        base = Path(tempfile.mkdtemp())
+        good = base / "g"
+        good.mkdir(mode=0o700)
+        good.chmod(0o700)
+        loose = base / "l"
+        loose.mkdir()
+        loose.chmod(0o755)
+        link = base / "ln"
+        link.symlink_to(good)
+        plain = base / "f"
+        plain.write_text("x")
+        self.assertTrue(ambiente.runtime_dir_ok(good))
+        for bad in (loose, link, plain, base / "nao-existe", "relativo", None):
+            self.assertFalse(ambiente.runtime_dir_ok(bad), bad)
+        with mock.patch.object(ambiente.os, "getuid", return_value=os.getuid() + 1):
+            self.assertFalse(ambiente.runtime_dir_ok(good))
+
+    def test_bus_socket_must_live_inside_the_validated_runtime(self):
+        import socket
+        runtime = Path(tempfile.mkdtemp())
+        runtime.chmod(0o700)
+        outside = Path(tempfile.mkdtemp())
+        servers = []
+        try:
+            for where in (runtime / "bus", outside / "bus"):
+                server = socket.socket(socket.AF_UNIX)
+                server.bind(str(where))
+                servers.append(server)
+            (runtime / "atalho").symlink_to(outside / "bus")  # link de dentro para fora
+            (runtime / "comum").write_text("x")
+            inside = f"unix:path={runtime}/bus"
+            self.assertEqual(ambiente.bus_address(str(runtime), {"DBUS_SESSION_BUS_ADDRESS": inside}), inside)
+            self.assertEqual(ambiente.bus_address(str(runtime), {}), inside)  # padrão <runtime>/bus
+            for bad in (f"unix:path={outside}/bus", f"unix:path={runtime}/atalho", f"unix:path={runtime}/comum",
+                        f"unix:path={runtime}/../{outside.name}/bus", "unix:abstract=/tmp/x", "tcp:host=x,port=1", "lixo"):
+                with self.subTest(bad=bad):
+                    self.assertIsNone(ambiente.bus_address(str(runtime), {"DBUS_SESSION_BUS_ADDRESS": bad}))
+        finally:
+            [server.close() for server in servers]
+
+    def test_invalid_runtime_is_ignored_without_failing(self):
+        loose = Path(tempfile.mkdtemp())
+        loose.chmod(0o755)
+        env = ambiente.child_env({"XDG_RUNTIME_DIR": str(loose), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={loose}/bus"})
+        self.assertNotIn("XDG_RUNTIME_DIR", env)
+        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", env)
+        self.assertIn("HOME", env)
+
+    def test_sanitize_current_drops_invalid_runtime_only(self):
+        loose = Path(tempfile.mkdtemp())
+        loose.chmod(0o755)
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(loose), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/x"}):
+            ambiente.sanitize_current()
+            self.assertNotIn("XDG_RUNTIME_DIR", os.environ)
+            self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", os.environ)
+        good = Path(tempfile.mkdtemp())
+        good.chmod(0o700)
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(good)}):
+            ambiente.sanitize_current()
+            self.assertEqual(os.environ["XDG_RUNTIME_DIR"], str(good))
+
+
+class LockTest(TempCase):
+    def test_loser_does_not_delete_owners_pid_or_lock(self):
+        with pipeline._Lock() as owner:
+            self.assertTrue(owner)
+            owner_pid = paths.PIPELINE_PID.read_text()
+            with pipeline._Lock() as loser:
+                self.assertFalse(loser)
+            self.assertEqual(paths.PIPELINE_PID.read_text(), owner_pid)
+            with pipeline._Lock() as again:  # o dono ainda segura o lock
+                self.assertFalse(again)
+        self.assertFalse(paths.PIPELINE_PID.exists())  # só o dono apaga, ao sair
+        with pipeline._Lock() as free:
+            self.assertTrue(free)
+
+    def test_two_real_processes(self):
+        tmp = Path(tempfile.mkdtemp())
+        run = tmp / "run"
+        run.mkdir(mode=0o700)
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "XDG_RUNTIME_DIR": str(run),
+               "XDG_STATE_HOME": str(tmp / "st"), "XDG_CONFIG_HOME": str(tmp / "cfg"), "MARQUE_LANGUAGE": "pt-BR"}
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             f"import sys; sys.path.insert(0, {str(ROOT)!r}); from marque import pipeline\n"
+             "with pipeline._Lock() as got:\n print('ok' if got else 'no', flush=True); sys.stdin.read()\n"],
+            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "ok")
+            pid_file = run / "marque" / "pipeline.pid"
+            self.assertEqual(pid_file.read_text(), str(holder.pid))
+            loser = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "marque"), "texto", "abra o terminal"],
+                                   env=env, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            self.assertEqual(loser.returncode, remoto.BUSY)
+            self.assertEqual(pid_file.read_text(), str(holder.pid))  # perdedor não apagou o pid do dono
+        finally:
+            holder.stdin.close()
+            holder.wait(timeout=10)
+            holder.stdout.close()
+        self.assertFalse((run / "marque" / "pipeline.pid").exists())
+
+
+class ExitCodeTest(TempCase):
+    """Cada caminho de saída de `pipeline.text`, com o código explícito."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran = []
+        for p in (mock.patch.object(executor, "run", side_effect=lambda a: self.ran.append(a) or ""),
+                  mock.patch.object(pipeline, "notify")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def text(self, request="faça algo qualquer", remote=False, **plan_kwargs):
+        env = {remoto.ENV: "remoto"} if remote else {}
+        with mock.patch.dict(os.environ, env), mock.patch.object(agent, "plan_with_fallback", **plan_kwargs):
+            return pipeline.text(request)
+
+    def plan(self, *actions, **extra):
+        return {"return_value": ({"resposta": "ok", "pergunta": None, "acoes": list(actions), **extra}, "falso")}
+
+    def test_each_outcome(self):
+        cmd = lambda c: {"tipo": "comando", "cmd": c, "descricao": c}  # noqa: E731
+        self.assertEqual(self.text(**self.plan({"tipo": "abrir_app", "app": "x"})), remoto.OK)
+        self.assertEqual(self.text(**self.plan()), remoto.OK)  # sem ações: nada a fazer
+        self.assertEqual(self.text(**self.plan(cmd("sudo reboot"))), remoto.BLOCKED)
+        self.assertEqual(self.text(**self.plan({"tipo": "abrir_app", "app": "x"}, cmd("sudo ls"))), remoto.BLOCKED)
+        self.assertEqual(self.text(**self.plan({"tipo": "abrir_url", "url": "file:///etc/passwd"})), remoto.BLOCKED)
+        self.assertEqual(self.text(**self.plan(cmd("rm ~/x"))), remoto.WAITING)
+        state.clear_pending()
+        asking = {"return_value": ({"resposta": "", "pergunta": "Qual pasta?", "acoes": []}, "falso")}
+        self.assertEqual(self.text(**asking), remoto.WAITING)
+        state.clear_pending()
+        self.assertEqual(self.text(side_effect=agent.AgentError("IA caiu")), remoto.FAIL)
+        self.assertEqual(self.text(""), remoto.FAIL)  # nada entendido
+        self.assertEqual(state.read()["fase"], "erro")
+
+    def test_executor_failure_is_1(self):
+        with mock.patch.object(executor, "run", side_effect=executor.ExecError("quebrou")):
+            self.assertEqual(self.text(**self.plan({"tipo": "comando", "cmd": "ls", "descricao": "ls"})), remoto.FAIL)
+
+    def test_remote_refusals_are_6_explicitly(self):
+        self.assertEqual(self.text(remote=True, **self.plan({"tipo": "comando", "cmd": "rm ~/x", "descricao": "x"})),
+                         remoto.WAITING)
+        self.assertEqual(self.text("outra coisa", remote=True, **self.plan()), remoto.NO_RESULT)  # há pendência
+        state.clear_pending()
+        self.assertEqual(self.text("cancele", remote=True, **self.plan()), remoto.NO_RESULT)
+        with mock.patch.object(pipeline.audio, "recorder_pid", return_value=123):  # gravando no PC
+            self.assertEqual(self.text("abra", remote=True, **self.plan()), remoto.NO_RESULT)
+
+    def test_remote_medium_and_url_wait_instead_of_running(self):
+        self.assertEqual(self.text(remote=True, **self.plan({"tipo": "comando", "cmd": "ls", "descricao": "ls"})),
+                         remoto.WAITING)
+        state.clear_pending()
+        self.assertEqual(self.text(remote=True, **self.plan({"tipo": "abrir_url", "url": "https://a.com"})), remoto.WAITING)
+        self.assertEqual(self.ran, [])
+
+    def test_confirm_and_cancel_return_codes(self):
+        self.text(**self.plan({"tipo": "comando", "cmd": "rm ~/x", "descricao": "x"}))
+        self.assertEqual(pipeline.confirm(), remoto.OK)
+        self.assertEqual(pipeline.cancel(), remoto.OK)
+
+    def test_help_documents_the_exit_codes(self):
+        out = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "marque"), "--help"], capture_output=True,
+                             text=True, timeout=30).stdout
+        for fragment in ("Códigos de saída", "4 bloqueado pelo guard", "5 ocupado", "6 recusado pelo modo remoto"):
+            self.assertIn(fragment, out)
+        remote_help = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "marque-remoto"), "--help"],
+                                     capture_output=True, text=True, timeout=30).stdout
+        self.assertIn("6 sem resultado", remote_help.replace("\n", " "))
+
+
+class AuditHardeningTest(TempCase):
+    def test_existing_loose_file_is_tightened_and_appends_are_synced(self):
+        self.log_path.write_text('{"evento":"velho"}\n')
+        self.log_path.chmod(0o644)
+        with mock.patch.object(auditoria.os, "fsync", wraps=os.fsync) as fsync:
+            auditoria.append({"evento": "novo"})
+            auditoria.append({"evento": "novo2"})
+        self.assertEqual(self.log_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(fsync.call_count, 2)
+        self.assertTrue(auditoria.verify()["ok"])
+
+    def test_reads_during_concurrent_appends_never_see_half_a_line(self):
+        stop = threading.Event()
+
+        def writer():
+            n = 0
+            while not stop.is_set():
+                auditoria.append({"evento": "x", "n": n, "enchimento": "y" * 3000})
+                n += 1
+
+        auditoria.append({"evento": "primeiro"})
+        thread = threading.Thread(target=writer)
+        thread.start()
+        try:
+            for _ in range(40):
+                result = auditoria.verify()
+                self.assertTrue(result["ok"], result["quebra"])
+        finally:
+            stop.set()
+            thread.join()
+        self.assertTrue(auditoria.verify()["ok"])
+
+    def make(self, count=5):
+        for n in range(count):
+            auditoria.append({"evento": f"e{n}"})
+        return auditoria.anchor(auditoria.verify())
+
+    def test_anchor_detects_truncation_that_plain_verify_misses(self):
+        anchor = self.make(5)
+        self.assertRegex(anchor, r"^5:[0-9a-f]{64}$")
+        self.assertTrue(auditoria.verify(expected_anchor=anchor)["ok"])
+        lines = self.log_path.read_text().splitlines()
+        self.log_path.write_text("\n".join(lines[:3]) + "\n")  # cortou o fim
+        self.assertTrue(auditoria.verify()["ok"])  # a cadeia restante é válida...
+        result = auditoria.verify(expected_anchor=anchor)  # ...mas a âncora acusa
+        self.assertFalse(result["ok"])
+        self.assertIn("cortado", result["quebra"]["motivo"])
+
+    def test_anchor_detects_rewritten_history_and_grows_with_appends(self):
+        anchor = self.make(3)
+        auditoria.append({"evento": "depois"})
+        self.assertTrue(auditoria.verify(expected_anchor=anchor)["ok"])  # crescer é normal
+        lines = [json.loads(line) for line in self.log_path.read_text().splitlines()]
+        lines[1]["evento"] = "reescrito"
+        previous = lines[0]["hash"]
+        for record in lines[1:]:  # quem escreve no arquivo refaz a cadeia inteira...
+            record["anterior"] = previous
+            record["hash"] = auditoria.digest(record)
+            previous = record["hash"]
+        self.log_path.write_text("".join(json.dumps(r) + "\n" for r in lines))
+        self.assertTrue(auditoria.verify()["ok"])
+        self.assertFalse(auditoria.verify(expected_anchor=anchor)["ok"])  # ...e a âncora externa denuncia
+
+    def test_invalid_anchor_is_rejected(self):
+        self.make(1)
+        for bad in ("", "x", "1:abc", "a:" + "0" * 64, "1:" + "G" * 64):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                auditoria.verify(expected_anchor=bad)
+
+    def test_empty_log_anchor(self):
+        self.log_path.write_text("")
+        anchor = auditoria.anchor(auditoria.verify())
+        self.assertEqual(anchor, "0:" + auditoria.GENESIS)
+        self.assertTrue(auditoria.verify(expected_anchor=anchor)["ok"])
+
+
+class AuditCliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "XDG_RUNTIME_DIR": str(self.tmp / "run"),
+                    "XDG_STATE_HOME": str(self.tmp / "state"), "XDG_CONFIG_HOME": str(self.tmp / "cfg"),
+                    "MARQUE_LANGUAGE": "pt-BR"}
+        (self.tmp / "state" / "marque").mkdir(parents=True)
+        self.log = self.tmp / "state" / "marque" / "historico.jsonl"
+        previous = auditoria.GENESIS
+        lines = []
+        for n in range(4):
+            record = {"evento": f"e{n}", "anterior": previous}
+            record["hash"] = previous = auditoria.digest(record)
+            lines.append(json.dumps(record))
+        self.lines = lines
+        self.log.write_text("\n".join(lines) + "\n")
+
+    def marque(self, *args):
+        return subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "marque"), "auditar", *args], env=self.env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_anchor_flow(self):
+        shown = self.marque("--ancora")
+        self.assertEqual(shown.returncode, 0)
+        anchor = shown.stdout.strip()
+        self.assertRegex(anchor, r"^4:[0-9a-f]{64}$")
+        self.assertEqual(self.marque("--ancora", anchor).returncode, 0)
+        self.log.write_text("\n".join(self.lines[:2]) + "\n")
+        self.assertEqual(self.marque().returncode, 0)  # sem âncora, o corte passa
+        cut = self.marque("--ancora", anchor)
+        self.assertEqual(cut.returncode, 1)
+        self.assertIn("cortado", json.loads(cut.stdout)["quebra"]["motivo"])
+
+    def test_bad_usage_and_bad_anchor(self):
+        self.assertEqual(self.marque("--outra").returncode, 2)
+        bad = self.marque("--ancora", "lixo")
+        self.assertEqual(bad.returncode, 2)
+        self.assertNotIn("Traceback", bad.stderr)
+
+    def test_anchor_is_not_printed_when_chain_is_broken(self):
+        self.log.write_text(self.lines[0].replace("e0", "XX") + "\n")
+        result = self.marque("--ancora")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(json.loads(result.stdout)["ok"])
+
+
+class StateDirTest(unittest.TestCase):
+    def test_state_dir_is_created_private(self):
+        base = Path(tempfile.mkdtemp())
+        with mock.patch.multiple(paths, RUNTIME=base / "run", STATE_DIR=base / "state"):
+            paths.ensure_dirs()
+        self.assertEqual((base / "state").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((base / "run").stat().st_mode & 0o777, 0o700)
+
+    def test_installer_makes_state_dir_private(self):
+        text = (ROOT / "instalar.sh").read_text()
+        self.assertIn('chmod 700 "${XDG_STATE_HOME:-$HOME/.local/state}/marque"', text)
+
+
+class RobustnessTest(TempCase):
+    def test_corrupt_or_missing_state_never_raises(self):
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        variants = [None, "", "{lixo", "[]", "null", '"texto"', '{"acoes": 5, "fase": 7, "mensagem": {"a": 1}}',
+                    '{"acoes": [1, null, {"risco": ["x"]}], "fase": null}', "\x00\xff"]
+        for content in variants:
+            with self.subTest(content=content):
+                paths.STATE_FILE.unlink(missing_ok=True)
+                if content is not None:
+                    paths.STATE_FILE.write_bytes(content.encode("utf-8", "surrogatepass"))
+                for command in ("status", "texto abra"):
+                    code, body = remoto.handle(command, runner=runner)
+                    self.assertIn(code, (remoto.OK, remoto.NO_RESULT, remoto.FAIL))
+                    json.dumps(body)  # serializável
+                    self.assertIsInstance(body["fase"], str)
+                    self.assertIsInstance(body["acoes"], list)
+
+    def test_state_file_is_a_directory(self):
+        paths.STATE_FILE.mkdir()
+        code, body = remoto.handle("status")
+        self.assertEqual((code, body["fase"]), (remoto.OK, "parado"))
+
+    def test_script_with_corrupt_state_prints_json_not_traceback(self):
+        tmp = Path(tempfile.mkdtemp())
+        run = tmp / "run" / "marque"
+        run.mkdir(parents=True, mode=0o700)
+        (tmp / "run").chmod(0o700)
+        (run / "state.json").write_text("{corrompido")
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "XDG_RUNTIME_DIR": str(tmp / "run"),
+               "SSH_ORIGINAL_COMMAND": "status", "MARQUE_LANGUAGE": "pt-BR"}
+        result = subprocess.run([str(ROOT / "bin" / "marque-remoto")], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(json.loads(result.stdout)["fase"], "parado")
+
+
+class WebhookTimeoutTest(TempCase):
+    def test_slow_server_ends_in_error_and_leaves_no_process_behind(self):
+        slow = FakeWebhook(delay=6)
+        self.addCleanup(slow.close)
+        env_file = self.tmp / "openbot.env"
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(f"OPENBOT_WEBHOOK_URL={slow.url}\nOPENBOT_WEBHOOK_SECRET={SECRET}\n")
+        script = (f"import sys; sys.path.insert(0, {str(ROOT)!r})\nfrom marque import openbot\n"
+                  "try:\n openbot.send('tarefa', openbot.load_credentials(), timeout=0.5)\n"
+                  "except openbot.OpenbotError as exc:\n print('ERRO', exc); sys.exit(1)\n")
+        env = {"PATH": os.environ["PATH"], "MARQUE_OPENBOT_ENV": str(env_file), "MARQUE_LANGUAGE": "pt-BR"}
+        started = time.monotonic()
+        child = subprocess.Popen([sys.executable, "-I", "-c", script], env=env, stdout=subprocess.PIPE, text=True)
+        try:
+            output, _ = child.communicate(timeout=5)  # bem antes dos 6 s do servidor
+        except subprocess.TimeoutExpired:
+            child.kill()
+            self.fail("o envio não respeitou o timeout")
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(child.returncode, 1)
+        self.assertIn("ERRO", output)
+        self.assertNotIn(SECRET, output)
+        self.assertIsNotNone(child.poll())  # terminou: nada ficou pendurado
 
 
 if __name__ == "__main__":
