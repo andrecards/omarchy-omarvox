@@ -31,7 +31,8 @@ Item {
 
   // Pronto some rápido; erro fica mais para dar tempo de ler. Expandido, espera o clique.
   Timer {
-    interval: root.phase === "erro" ? 7000 : 3000
+    // Respostas longas (várias linhas) ganham mais tempo de leitura.
+    interval: (root.phase === "erro" ? 7000 : 3000) + Math.min(6000, root.firstLine.length * 40)
     running: root.finished && root.shown && !root.expanded
     onTriggered: root.dismiss()
   }
@@ -153,10 +154,8 @@ Item {
       id: card
       readonly property int padX: Style.space(root.expanded ? 16 : 12)
       readonly property int padY: Style.space(root.expanded ? 14 : 8)
-      readonly property int compactMax: Style.space(320)
-      width: root.expanded
-        ? Style.space(380)
-        : Math.min(card.compactMax, card.borderLeft + card.padX + compactRow.implicitWidth + card.padX + card.borderRight)
+      // Mesma largura das notificações do Omarchy (380), compacto ou expandido.
+      width: Style.space(380)
       height: card.borderTop + card.padY + (root.expanded ? details.implicitHeight : compactRow.implicitHeight) + card.padY + card.borderBottom
       color: Util.alpha(Commons.Color.background, 0.97)
       borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
@@ -212,9 +211,10 @@ Item {
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
+          wrapMode: Text.Wrap
+          maximumLineCount: 4
           elide: Text.ElideRight
-          maximumLineCount: 1
-          width: Math.min(implicitWidth, card.compactMax - card.borderLeft - card.borderRight - 2 * card.padX - icon.implicitWidth - compactRow.spacing)
+          width: card.width - card.borderLeft - card.borderRight - 2 * card.padX - icon.implicitWidth - compactRow.spacing
         }
       }
 

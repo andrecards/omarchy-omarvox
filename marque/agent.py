@@ -116,7 +116,7 @@ def command_for(provider, model, prompt, out_file):
         # Sem --bare: ele pula o login OAuth. "project" evita os hooks do
         # usuário, e a pasta de trabalho é temporária, sem configuração.
         argv = ["claude", "-p", "--setting-sources", "project", "--strict-mcp-config", "--tools", "",
-                "--no-session-persistence", "--output-format", "json"]
+                "--no-session-persistence", "--effort", "low", "--output-format", "json"]
         return argv + (["--model", model] if model else []) + [prompt]
     if provider == "antigravity":
         # Modo plan + sandbox: o agente não edita nem roda comandos que mudam algo.

@@ -83,8 +83,8 @@ class _PreSpawned:
     def _argv(self):
         if self.provider == "claude":
             argv = ["claude", "-p", "--setting-sources", "project", "--strict-mcp-config", "--tools", "",
-                    "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--append-system-prompt", self.context]
+                    "--no-session-persistence", "--effort", "low", "--input-format", "stream-json",
+                    "--output-format", "stream-json", "--verbose", "--append-system-prompt", self.context]
             return argv + (["--model", self.model] if self.model else [])
         argv = ["agy", "--mode", "plan", "--sandbox", "--input-format", "stream-json",
                 "--output-format", "stream-json"]

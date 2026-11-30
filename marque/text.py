@@ -16,7 +16,7 @@ WAKE_VARIANTS = {
     "marque": {"fortes": ["marque", "marquê", "marqué", "marquei", "marke", "marki", "marky", "marqui", "marcky"],
                "fracas": ["mark", "marc", "marte", "marthe"]},
 }
-DEFAULT_NAMES = ("Omarchy", "Archy")
+DEFAULT_NAMES = ("Omarchy",)
 _INTERJECTION = r"^\s*(?:(?:o+|oi|ei|hey|ô)\s*,?\s*)?"
 _END = r"[\s,.!:;-]*"
 
@@ -56,7 +56,7 @@ def split_wake(value, names=None):
     vírgula ou é a frase toda.
     """
     value = value or ""
-    names = list(names) if names else list(DEFAULT_NAMES) + ["Marque"]
+    names = list(names) if names else list(DEFAULT_NAMES)
     strong, weak = _variants(names)
     plain = strip_accents(value.lower())
     for variant in sorted(strong, key=len, reverse=True):

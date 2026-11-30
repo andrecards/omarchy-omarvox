@@ -4,21 +4,23 @@ Cada mudança de fase vai para o state.json, que o QML desenha na ilha.
 """
 
 import fcntl
+import json
 import os
 import shutil
 import signal
 import subprocess
 import time
 
-from . import agent, audio, auditoria, config, executor, fastpath, guard, modelos, paths, remoto, state
+from . import agent, audio, config, executor, fastpath, guard, modelos, paths, state
 from .i18n import t as tr
 from .text import strip_wake
 
 
 def log(event, **data):
-    """Registro encadeado por hash (veja auditoria.py); `origem` é voz ou remoto."""
-    auditoria.append({"quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "evento": event,
-                      "origem": remoto.origin(), **data})
+    paths.ensure_dirs()
+    record = {"quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "evento": event, **data}
+    with open(paths.LOG_FILE, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def notify(title, body):
@@ -27,33 +29,29 @@ def notify(title, body):
 
 
 class _Lock:
-    """Um turno por vez; um segundo pedido no meio é recusado (veja `text`)."""
+    """Um turno por vez; um segundo pedido no meio é ignorado."""
 
     def __enter__(self):
         paths.ensure_dirs()
-        self._acquired = False
-        # "a": quem perde a disputa não trunca nada; o pid é de quem segura.
-        self.handle = open(paths.LOCK_FILE, "a")
+        self.handle = open(paths.LOCK_FILE, "w")
         try:
             fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             self.handle.close()
             return False
-        self._acquired = True
         paths.PIPELINE_PID.write_text(str(os.getpid()))
         return True
 
     def __exit__(self, *exc):
-        if self._acquired:  # só o dono apaga o pid e solta o lock
-            paths.PIPELINE_PID.unlink(missing_ok=True)
-            self.handle.close()
+        paths.PIPELINE_PID.unlink(missing_ok=True)
+        self.handle.close()
 
 
 def _views(actions, extra):
     """Ações com descrição e risco para mostrar na ilha."""
     views = []
     for action in actions:
-        level, reason = guard.classify(action, extra, remote=remoto.active())
+        level, reason = guard.classify(action, extra)
         views.append({"descricao": executor.describe(action), "risco": level, "motivo": reason})
     return views
 
@@ -75,59 +73,47 @@ def execute(plan, heard):
     log("executou", ouvido=heard, acoes=plan["acoes"], saidas=outputs, falhas=failures)
     if failures:
         state.write(state.ERROR, tr("failed", details="; ".join(failures)), heard, views)
-        return remoto.FAIL
+        return
     message = plan.get("resposta") or tr("done")
     if outputs:
         message += "\n" + "\n".join(outputs)[-300:]
     state.write(state.DONE, message, heard, views)
-    return remoto.OK
 
 
 def handle_plan(plan, request, heard, context):
-    """Decide entre perguntar, recusar, pedir confirmação ou executar.
-    Devolve o código de saída do turno (os de remoto.py: 0 ok, 1 falha, 3 aguarda, 4 bloqueado)."""
+    """Decide entre perguntar, recusar, pedir confirmação ou executar."""
     cfg = config.load()
     if plan.get("pergunta"):
         state.save_pending({"tipo": "perguntar", "pedido": request, "contexto": context,
                             "pergunta": plan["pergunta"]})
         log("perguntou", ouvido=heard, pergunta=plan["pergunta"])
         state.write(state.ASK, plan["pergunta"], heard)
-        return remoto.WAITING
+        return
     views = _views(plan["acoes"], cfg["barreira"])
     blocked = [v for v in views if v["risco"] == guard.BLOCKED]
     if blocked:
         log("bloqueou", ouvido=heard, acoes=plan["acoes"])
         state.write(state.ERROR, tr("blocked", details="; ".join(f"{v['descricao']} ({v['motivo']})" for v in blocked)),
                     heard, views)
-        return remoto.BLOCKED
+        return
     if not plan["acoes"]:
         state.write(state.DONE, plan.get("resposta") or tr("nothing_to_do"), heard)
-        return remoto.OK
+        return
     if any(v["risco"] == guard.HIGH for v in views):
-        state.save_pending({"tipo": "confirmar", "plano": plan, "ouvido": heard, "origem": remoto.origin()})
+        state.save_pending({"tipo": "confirmar", "plano": plan, "ouvido": heard})
         log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"])
         state.write(state.CONFIRM, plan.get("resposta") or tr("confirm_q"), heard, views)
-        return remoto.WAITING
-    return execute(plan, heard)
+        return
+    execute(plan, heard)
 
 
 def handle_text(spoken):
-    """Um turno a partir do texto (falado ou digitado). Devolve o código de saída."""
+    """Um turno a partir do texto (falado ou digitado)."""
     heard = strip_wake(spoken, config.load()["nomes"])
     if not heard:
         state.write(state.ERROR, tr("not_understood"), spoken)
-        return remoto.FAIL
+        return
     pending = state.load_pending()
-
-    if remoto.active():
-        # Pedido remoto nunca responde, confirma nem cancela o que espera no PC.
-        if pending or audio.recorder_pid():
-            log("recusou-remoto", ouvido=heard, motivo="pendente")
-            return remoto.NO_RESULT
-        if fastpath.is_cancel(heard):
-            log("recusou-remoto", ouvido=heard, motivo="cancelar")
-            state.write(state.ERROR, tr("remote_no_cancel"), heard)
-            return remoto.NO_RESULT
 
     if pending and pending.get("tipo") == "confirmar":
         answer = fastpath.yes_or_no(heard)
@@ -162,10 +148,10 @@ def handle_text(spoken):
         except agent.AgentError as exc:
             log("erro-ia", ouvido=heard, erro=str(exc))
             state.write(state.ERROR, str(exc), heard)
-            return remoto.FAIL
+            return
         log("tempo-ia", provedor=used, ms=int((time.monotonic() - started) * 1000))
     log("plano", ouvido=heard, provedor=used, plano=plan)
-    return handle_plan(plan, request, heard, context)
+    handle_plan(plan, request, heard, context)
 
 
 def listen():
@@ -212,22 +198,18 @@ def toggle():
 
 
 def text(spoken):
-    """Um turno a partir de texto; devolve o código de saída do turno, ou 5 (ocupado)
-    se já havia outro em andamento (antes o pedido era descartado em silêncio)."""
     with _Lock() as acquired:
-        return handle_text(spoken) if acquired else remoto.BUSY
+        if acquired:
+            handle_text(spoken)
 
 
 def confirm():
     pending = state.load_pending()
     if not pending or pending.get("tipo") != "confirmar":
-        return remoto.OK
-    if remoto.active():
-        log("recusou-remoto", ouvido=pending.get("ouvido"), motivo="confirmar")
-        return remoto.NO_RESULT
+        return
     state.clear_pending()
-    log("confirmado", ouvido=pending.get("ouvido"), pedido_origem=pending.get("origem", "voz"))
-    return execute(pending["plano"], pending.get("ouvido", ""))
+    log("confirmado", ouvido=pending.get("ouvido"))
+    execute(pending["plano"], pending.get("ouvido", ""))
 
 
 def _kill(pid_file, group):
@@ -248,15 +230,11 @@ def _kill(pid_file, group):
 
 
 def cancel(message=None):
-    if remoto.active():
-        log("recusou-remoto", motivo="cancelar")
-        return remoto.NO_RESULT
     audio.abort()
     _kill(paths.AGENT_PID, group=True)
     _kill(paths.PIPELINE_PID, group=False)
     state.clear_pending()
     state.write(state.DONE, message or tr("cancelled"))
-    return remoto.OK
 
 
 def probe():

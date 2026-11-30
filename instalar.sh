@@ -15,13 +15,11 @@ HYPR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 # 1. Copia o plugin (sem testes nem arquivos de desenvolvimento).
 [[ -L "$DEST" ]] && rm "$DEST"
 mkdir -p "$DEST"
-# Histórico e consumo ficam em pasta só sua (0700); o Marque cria os arquivos com 0600.
-mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/marque" && chmod 700 "${XDG_STATE_HOME:-$HOME/.local/state}/marque"
 rsync -a --delete \
   --exclude tests --exclude .git --exclude __pycache__ --exclude instalar.sh \
   --exclude "README*.md" --exclude hypr --exclude systemd \
   "$SRC/" "$DEST/"
-chmod +x "$DEST/bin/marque" "$DEST/bin/marque-remoto"
+chmod +x "$DEST/bin/marque"
 omarchy plugin validate "$DEST"
 
 # 1b. Hex: transcrever arquivos (Labs) e reconhecer a palavra "Marque".
@@ -37,7 +35,6 @@ fi
 # 3. Comando `marque` no PATH para uso no terminal.
 mkdir -p "$HOME/.local/bin"
 ln -sfn "$DEST/bin/marque" "$HOME/.local/bin/marque"
-ln -sfn "$DEST/bin/marque-remoto" "$HOME/.local/bin/marque-remoto"  # só é usado se você ligar o SSH (README)
 
 # 4. Ativação por voz: serviço systemd de usuário. Na primeira instalação já
 #    liga; nas seguintes respeita se você desligou, e só reinicia com o código novo.

@@ -27,7 +27,7 @@ def label(provider):
 DEFAULTS = {
     "provedor": "claude",
     # Nomes para chamar por voz ("Omarchy, abra o terminal"). O primeiro aparece no painel.
-    "nomes": ["Omarchy", "Archy"],
+    "nomes": ["Omarchy"],
     # Provedores escondidos do painel e da troca automática.
     "ocultos": [],
     # Modelo por provedor; vazio usa o padrão da própria CLI. Os padrões são
