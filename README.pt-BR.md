@@ -92,28 +92,62 @@ pelo nome, abrir um endereço `http(s)` e os comandos fixos do próprio Omarvox
   seguro: pede confirmação como todos os outros. A fronteira é você ler o comando.
 - **O que você confirma é o que roda.** O plano pendente fica em
   `$XDG_RUNTIME_DIR/omarvox/pending.json` (modo `0600`, pasta `0700`, escrita
-  atômica) com o SHA-256 do JSON canônico das ações que foram mostradas e a hora de
-  criação. O `confirmar` relê o arquivo e recusa, sem executar nada, se ele for
-  link simbólico, de outro dono ou aberto a outros, se o hash não bater, se as ações
-  não passarem mais pelo esquema de plano da IA, se o guard as bloquear agora, ou se
-  passaram **120 segundos**. Só então roda as ações relidas e verificadas. O hash
+  atômica) com um SHA-256 do JSON canônico (chaves ordenadas, UTF-8) de **tudo o que
+  decide a execução**: tipo, origem (`voz` ou `texto`), o que foi ouvido, a resposta
+  mostrada, a hora de criação (`criado`), um nonce aleatório e a lista de ações. O
+  `confirmar` abre o arquivo **uma vez**, com `O_NOFOLLOW`, confere o mesmo descritor
+  (arquivo comum, seu, sem acesso para grupo/outros, sem hardlink) e lê o conteúdo
+  dele. Recusa, sem executar nada, se isso falhar, se o hash não bater (então esticar o
+  prazo editando `criado` é pego), se as ações não passarem mais pelo esquema de plano da
+  IA, se o guard as bloquear agora, se o relógio estiver mais de 5 s antes de `criado`,
+  ou se passaram **120 segundos**. Só então roda as ações relidas e verificadas. O hash
   fica no mesmo arquivo do plano, então pega acidente, edição parcial e troca entre
   mostrar e executar; quem já escreve dentro da sua pasta de runtime consegue
   reescrever os dois, mas essa pessoa é você.
+- **Só um “sim” de frase inteira confirma.** “sim”, “ok”, “pode”, “sim, pode”,
+  “yes, go ahead” confirmam; “sim, mas primeiro apague tudo” e “não sei” não. Qualquer
+  outra frase é assunto novo: **ela descarta o plano que esperava** e vira um pedido novo.
 - **Comandos longos** (mais de 200 caracteres no total, ou com quebra de linha) não
-  cabem no aviso: ele mostra o início e o tamanho, o botão *Confirmar* fica
-  desabilitado e o “sim” por voz é recusado. Rode `omarvox pendente` (imprime o
-  texto inteiro e um código) e depois `omarvox confirmar --hash <código>`.
+  cabem no aviso: ele mostra o início (cortado num ponto seguro), o tamanho e quantas
+  linhas ficaram de fora, o botão *Confirmar* fica desabilitado e o “sim” por voz é
+  recusado. A própria mensagem do aviso traz um código de 12 caracteres e o que digitar:
+  `omarvox pendente` (imprime o texto inteiro) e depois `omarvox confirmar --hash
+  <código>`. Caracteres que se escondem no texto (controle, bidi, largura zero, espaços
+  incomuns, marcas de combinação) aparecem como `\u{hex}`; comando com caracteres não
+  ASCII ganha um aviso, e o `omarvox pendente` os nomeia.
+- **Códigos de saída do `omarvox confirmar`** (também no `--help`); ele pega o lock do
+  pipeline, então não se sobrepõe a outro turno, e nunca falha em silêncio:
+
+  | Saída | Significado |
+  |-------|-------------|
+  | `0` | executado |
+  | `1` | a execução falhou |
+  | `2` | uso inválido |
+  | `3` | ainda aguarda: comando longo, falta o código do `--hash` ou ele está errado |
+  | `4` | bloqueado pelo guard agora |
+  | `5` | ocupado: outro pedido em andamento |
+  | `6` | recusado: expirado (mais de 2 minutos) ou adulterado |
+  | `7` | nada aguardando confirmação |
+
 - Um comando que o próprio Omarvox roda recebe `OMARVOX_EXECUTANDO=1`, e
-  `omarvox confirmar` e `omarvox texto` se recusam quando ela existe (o guard também
-  bloqueia comandos que os chamam). É só defesa em profundidade: um comando pode
-  limpar o ambiente, e por isso ele precisou ser confirmado antes.
+  `omarvox confirmar` e `omarvox texto` se recusam quando ela existe. O guard também
+  bloqueia comandos que citam `omarvox` junto de `confirmar`/`texto`, interpretadores
+  (`python3 -m omarvox`, `perl`/`ruby`/`node`/`lua`/`php` que o citem), o caminho real
+  desta instalação, links ou cópias do entrypoint e edição dos arquivos de estado
+  dele. **Limite**: isso é uma lista de padrões, então ofuscação (`x=omar''vox; $x
+  confirmar`, globs, texto codificado) não é reconhecida, e outra automação do desktop
+  poderia clicar em *Confirmar*. É só defesa em profundidade: o comando ainda precisa
+  da sua confirmação antes.
+- Abrir uma URL roda sem perguntar, então só entram endereços `http(s)` simples e com
+  host: usuário/senha antes do host (`https://banco.com@evil.com`), barra invertida ou
+  outro esquema são recusados. O aviso mostra o host (hosts não ASCII em punycode,
+  `xn--…`) entre colchetes antes do endereço completo.
 - Um provedor de IA errado ou comprometido ainda pode propor um comando danoso, e
   você ainda pode confirmar um que não leu direito. O Omarvox reduz isso a uma
   decisão tomada de propósito, diante do texto exato.
 - O pedido vai para o provedor de IA que você escolheu. O histórico
-  (`~/.local/state/omarvox/historico.jsonl`) guarda os planos e o SHA-256 das ações
-  confirmadas.
+  (`~/.local/state/omarvox/historico.jsonl`, modo `0600` numa pasta `0700`) guarda os
+  planos e o SHA-256 dos confirmados.
 
 ## Velocidade
 

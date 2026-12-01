@@ -132,28 +132,60 @@ brightness, lock, screenshot, close window).
   the command.
 - **What you confirm is what runs.** The pending plan is saved in
   `$XDG_RUNTIME_DIR/omarvox/pending.json` (mode `0600`, folder `0700`, atomic write)
-  with the SHA-256 of the canonical JSON of the actions that were shown and the
-  creation time. `confirmar` re-reads the file and refuses, running nothing, if it
-  is a symlink or not yours or open to others, the hash doesn't match, the actions
-  no longer pass the AI plan schema, the guard now blocks them, or **120 seconds**
-  passed. It then runs the re-read, verified actions. The hash sits in the same
-  file as the plan, so it catches accidents, partial edits and a swap between
-  showing and running; someone who can already write inside your runtime folder
-  can rewrite both, but that someone is you.
-- **Long commands** (over 200 characters in total, or with a line break) don't fit
-  the toast: it shows the start and the size, the *Confirm* button is disabled and
-  "yes" by voice is refused. Run `omarvox pendente` (prints the full text and a
-  code), then `omarvox confirmar --hash <code>`.
+  with a SHA-256 of the canonical JSON (sorted keys, UTF-8) of **everything that
+  decides the run**: kind, origin (`voz` or `texto`), what was heard, the answer shown,
+  the creation time (`criado`), a random nonce and the list of actions. `confirmar`
+  opens the file **once**, with `O_NOFOLLOW`, checks that same descriptor (regular
+  file, yours, no group/other access, no hard link) and reads the content from it. It
+  refuses, running nothing, if that fails, if the hash doesn't match (so stretching the
+  timeout by editing `criado` is caught), if the actions no longer pass the AI plan
+  schema, if the guard now blocks them, if the clock reads more than 5 s before
+  `criado`, or if **120 seconds** passed. It then runs the re-read, verified actions.
+  The hash sits in the same file as the plan, so it catches accidents, partial edits and
+  a swap between showing and running; someone who can already write inside your runtime
+  folder can rewrite both, but that someone is you.
+- **Only a whole-phrase "yes" confirms.** "yes", "sim", "ok", "yes, go ahead", "pode"
+  confirm; "sim, mas primeiro apague tudo" and "não sei" do not. Any other phrase is a
+  new topic: **it discards the plan that was waiting** and is handled as a new request.
+- **Long commands** (over 200 characters in total, or with a line break) don't fit the
+  toast: it shows the start (cut at a safe point), the size and how many lines are left
+  out, the *Confirm* button is disabled and "yes" by voice is refused. The toast message
+  itself carries a 12-character code and what to type: `omarvox pendente` (prints the
+  full text) and then `omarvox confirmar --hash <code>`. Characters that hide in text
+  (control, bidi, zero-width, unusual spaces, combining marks) are shown as `\u{hex}`;
+  a command with non-ASCII characters gets a warning, and `omarvox pendente` names them.
+- **Exit codes of `omarvox confirmar`** (also in `--help`); it takes the pipeline lock,
+  so it can't overlap another turn, and it never fails silently:
+
+  | Exit | Meaning |
+  |------|---------|
+  | `0` | executed |
+  | `1` | the execution failed |
+  | `2` | invalid usage |
+  | `3` | still waiting: long command, the `--hash` code is missing or wrong |
+  | `4` | blocked by the guard now |
+  | `5` | busy: another request is running |
+  | `6` | refused: expired (over 2 minutes) or tampered |
+  | `7` | nothing is waiting for confirmation |
+
 - A command Omarvox itself runs gets `OMARVOX_EXECUTANDO=1`, and `omarvox confirmar`
-  and `omarvox texto` refuse to run when it is set (the guard also blocks commands
-  that call them). Defense in depth only: a command can clear its environment, which
-  is one more reason the command had to be confirmed first.
+  and `omarvox texto` refuse to run when it is set. The guard also blocks commands that
+  name `omarvox` together with `confirmar`/`texto`, interpreters (`python3 -m omarvox`,
+  `perl`/`ruby`/`node`/`lua`/`php` mentioning it), the real path of this install, links
+  or copies of its entrypoint, and edits to its state files. **Limit**: that is a list of
+  patterns, so obfuscation (`x=omar''vox; $x confirmar`, globs, encoded strings) isn't
+  recognised, and other desktop automation could click *Confirm*. It is defense in depth
+  only: the command still needs your confirmation first.
+- Opening a URL runs without asking, so only plain `http(s)` addresses with a host are
+  accepted: a user/password before the host (`https://bank.com@evil.com`), a backslash
+  or any other scheme is refused. The toast shows the host (non-ASCII hosts as
+  punycode, `xn--…`) in brackets before the full address.
 - A compromised or mistaken AI provider can still propose a harmful command, and
   you can still confirm one you didn't read carefully. Omarvox reduces that to a
   decision you take on purpose, in front of the exact text.
 - The prompt and your request go to the AI provider you chose. History
-  (`~/.local/state/omarvox/historico.jsonl`)
-  records plans and the SHA-256 of confirmed actions.
+  (`~/.local/state/omarvox/historico.jsonl`, mode `0600` in a `0700` folder) records
+  plans and the SHA-256 of confirmed ones.
 
 ## Settings — `~/.config/omarvox/config.json`
 

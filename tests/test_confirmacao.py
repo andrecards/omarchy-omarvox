@@ -164,12 +164,12 @@ class ConfirmFlowTest(Base):
     def test_pending_is_private_and_carries_hash_and_time(self):
         self.ask(cmd("ls"))
         data = self.pending()
-        self.assertEqual(data["acoes_sha256"], confirmacao.digest(data["plano"]["acoes"]))
-        self.assertRegex(data["acoes_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(data["sha256"], confirmacao.digest(confirmacao._core(data)))
+        self.assertRegex(data["sha256"], r"^[0-9a-f]{64}$")
         self.assertIsInstance(data["criado"], float)
         self.assertEqual(paths.PENDING_FILE.stat().st_mode & 0o777, 0o600)
         self.assertEqual(paths.STATE_FILE.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.events()[-1]["acoes_sha256"], data["acoes_sha256"])
+        self.assertEqual(self.events()[-1]["sha256"], data["sha256"])
 
     def test_files_are_0600_even_with_an_open_umask(self):
         old = os.umask(0)
@@ -189,11 +189,11 @@ class ConfirmFlowTest(Base):
         self.assertEqual(loose.stat().st_mode & 0o777, 0o700)
 
     def test_digest_is_canonical(self):
-        a = [{"tipo": "comando", "cmd": "ls", "descricao": "x"}]
-        b = [{"descricao": "x", "cmd": "ls", "tipo": "comando"}]
+        a = {"acoes": [{"tipo": "comando", "cmd": "ls", "descricao": "x"}], "criado": 1.5}
+        b = {"criado": 1.5, "acoes": [{"descricao": "x", "cmd": "ls", "tipo": "comando"}]}
         self.assertEqual(confirmacao.digest(a), confirmacao.digest(b))
-        self.assertNotEqual(confirmacao.digest(a), confirmacao.digest([{"tipo": "comando", "cmd": "ls ", "descricao": "x"}]))
-        self.assertNotEqual(confirmacao.digest(a), confirmacao.digest(a + a))
+        self.assertNotEqual(confirmacao.digest(a), confirmacao.digest({**a, "criado": 2.5}))
+        self.assertNotEqual(confirmacao.digest(a), confirmacao.digest({**a, "acoes": a["acoes"] * 2}))
 
 
 class ExactCommandViewTest(Base):
@@ -240,7 +240,7 @@ class LongCommandTest(Base):
         super().setUp()
         self.action = cmd("echo " + "x" * 300)
         self.ask(self.action)
-        self.code = self.pending()["acoes_sha256"]
+        self.code = self.pending()["sha256"]
 
     def test_yes_does_not_confirm_a_long_command(self):
         pipeline.handle_text("sim")
@@ -263,14 +263,14 @@ class LongCommandTest(Base):
         self.assertEqual(self.events()[-1]["evento"], "executou")
 
     def test_detail_shows_the_whole_command_and_the_code(self):
-        info = confirmacao.detail(state.load_pending())
+        info = confirmacao.detail(*state.read_pending())
         self.assertEqual((info["pendente"], info["valido"], info["sha256"]), (True, True, self.code))
         self.assertEqual(info["acoes"][0]["comando"], self.action["cmd"])
         self.assertEqual(info["acoes"][0]["tamanho"], len(self.action["cmd"]))
         self.assertLessEqual(info["expira_em_s"], confirmacao.TTL)
 
     def test_detail_without_pending(self):
-        info = confirmacao.detail(None)
+        info = confirmacao.detail(None, "ausente")
         self.assertFalse(info["pendente"])
         self.assertEqual(info["acoes"], [])
 
@@ -286,7 +286,7 @@ class TamperTest(Base):
         self.write_pending(data, mode)
 
     def rehash(self, data):
-        data["acoes_sha256"] = confirmacao.digest(data["plano"]["acoes"])
+        data["sha256"] = confirmacao.digest(confirmacao._core(data))
 
     def test_untouched_plan_is_accepted(self):
         pipeline.confirm()
@@ -302,11 +302,11 @@ class TamperTest(Base):
         for value in ("0" * 64, "", None, 5, "x"):
             with self.subTest(value=value):
                 self.ask(cmd("ls"))
-                self.edit(lambda d: d.update(acoes_sha256=value))
+                self.edit(lambda d: d.update(sha256=value))
                 pipeline.confirm()
                 self.assert_refused("tampered")
         self.ask(cmd("ls"))
-        self.edit(lambda d: d.pop("acoes_sha256"))
+        self.edit(lambda d: d.pop("sha256"))
         pipeline.confirm()
         self.assert_refused("tampered")
 
@@ -331,7 +331,7 @@ class TamperTest(Base):
         for actions in bad_plans:
             with self.subTest(actions=actions):
                 self.ask(cmd("ls"))
-                self.edit(lambda d: (d["plano"].update(acoes=actions), d.update(acoes_sha256=confirmacao.digest(actions))))
+                self.edit(lambda d: (d["plano"].update(acoes=actions), self.rehash(d)))
                 pipeline.confirm()
                 self.assert_refused("tampered")
 
@@ -385,7 +385,7 @@ class TamperTest(Base):
         self.assert_refused("tampered")
 
     def test_file_of_another_owner_is_refused(self):
-        with mock.patch.object(confirmacao.os, "getuid", return_value=os.getuid() + 1):
+        with mock.patch.object(paths, "ensure_dirs"), mock.patch.object(state.os, "getuid", return_value=os.getuid() + 1):
             pipeline.confirm()
         self.assert_refused("tampered")
 
@@ -422,7 +422,7 @@ class ExpiryTest(Base):
 
     def test_expired_long_plan_is_refused_even_with_the_right_proof(self):
         self.ask(cmd("echo " + "x" * 300))
-        code = self.pending()["acoes_sha256"]
+        code = self.pending()["sha256"]
         with self.at(500):
             pipeline.confirm(proof=code)
         self.assert_refused("expired")
@@ -473,7 +473,7 @@ class CliTest(unittest.TestCase):
         result = self.cli("pendente")
         self.assertEqual(result.returncode, 0, result.stderr)
         info = json.loads(result.stdout)
-        self.assertEqual((info["pendente"], info["valido"], info["sha256"]), (True, True, data["acoes_sha256"]))
+        self.assertEqual((info["pendente"], info["valido"], info["sha256"]), (True, True, data["sha256"]))
         self.assertEqual(info["acoes"][0]["comando"], text)
 
     def test_pendente_with_nothing_pending(self):
@@ -483,13 +483,16 @@ class CliTest(unittest.TestCase):
     def test_confirmar_with_hash_runs_a_long_echo_and_without_it_does_not(self):
         text = "echo omarvox-ok " + "x" * 250
         data = self.save(cmd(text))
-        self.assertEqual(self.cli("confirmar").returncode, 0)
+        waiting = self.cli("confirmar")
+        self.assertEqual(waiting.returncode, 3)
+        self.assertIn("omarvox pendente", waiting.stderr)
+        self.assertIn(data["sha256"][:confirmacao.MIN_PROOF], waiting.stderr)
         self.assertTrue((self.run_dir / "omarvox" / "pending.json").exists())  # continua pendente
         state_file = json.loads((self.run_dir / "omarvox" / "state.json").read_text())
         self.assertEqual(state_file["fase"], "confirmar")
-        self.assertEqual(self.cli("confirmar", "--hash", "00000000").returncode, 0)
+        self.assertEqual(self.cli("confirmar", "--hash", "00000000").returncode, 3)
         self.assertTrue((self.run_dir / "omarvox" / "pending.json").exists())
-        self.assertEqual(self.cli("confirmar", "--hash", data["acoes_sha256"][:12]).returncode, 0)
+        self.assertEqual(self.cli("confirmar", "--hash", data["sha256"][:confirmacao.MIN_PROOF]).returncode, 0)
         state_file = json.loads((self.run_dir / "omarvox" / "state.json").read_text())
         self.assertEqual(state_file["fase"], "concluido")
         self.assertFalse((self.run_dir / "omarvox" / "pending.json").exists())
@@ -560,7 +563,7 @@ class DocsMatchCodeTest(unittest.TestCase):
     def test_json_strings_exist_in_both_languages(self):
         for lang in ("en", "pt-BR"):
             data = json.loads((ROOT / "i18n" / f"{lang}.json").read_text())
-            for key in ("compact.confirm.long", "confirm.chars", "confirm.long"):
+            for key in ("compact.confirm", "confirm.chars", "confirm.lines", "confirm.nonascii"):
                 self.assertIn(key, data, (lang, key))
 
 

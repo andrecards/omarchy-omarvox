@@ -6,6 +6,7 @@ rename), então o shell nunca vê um JSON pela metade.
 
 import json
 import os
+import stat
 import subprocess
 import time
 
@@ -97,12 +98,48 @@ def refresh():
           current.get("ouvido", ""), current.get("acoes", []), current.get("seq"))
 
 
-def load_pending():
+MAX_PENDING = 1 << 20
+
+
+def read_pending():
+    """(dados, status) do pending.json; status: "ok", "ausente", "inseguro" ou "corrompido".
+
+    O arquivo é aberto UMA vez, com O_NOFOLLOW, e tudo é conferido no mesmo descritor
+    (`fstat`): arquivo comum, do usuário, sem acesso para grupo/outros e sem hardlink
+    (st_nlink == 1). O conteúdo vem desse descritor; não há segunda abertura por caminho.
+    """
     try:
-        data = json.loads(paths.PENDING_FILE.read_text())
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
+        fd = os.open(paths.PENDING_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, "ausente"
+    except OSError:  # ELOOP (link simbólico), sem permissão…
+        return None, "inseguro"
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            return None, "inseguro"
+        raw = b""
+        while len(raw) <= MAX_PENDING:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None, "inseguro"
+    finally:
+        os.close(fd)
+    try:
+        data = json.loads(raw) if len(raw) <= MAX_PENDING else None
+    except ValueError:
+        data = None
+    return (data, "ok") if isinstance(data, dict) else (None, "corrompido")
+
+
+def load_pending():
+    """O pending se estiver íntegro e seguro; senão None (veja `read_pending`)."""
+    data, status = read_pending()
+    return data if status == "ok" else None
 
 
 def save_pending(data):

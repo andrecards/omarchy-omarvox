@@ -1,38 +1,69 @@
 """Confirmação de comandos: o que o usuário vê é o que roda.
 
-O plano que espera confirmação (`pending.json`) leva o SHA-256 da lista de ações
-mostrada e a hora em que foi criado. Antes de executar, `verify` confere:
+O plano que espera confirmação (`pending.json`) leva um SHA-256 do JSON canônico
+(chaves ordenadas, UTF-8) de TUDO o que decide a execução: tipo, origem, o que foi
+ouvido, a resposta mostrada, a hora de criação (`criado`), um nonce aleatório e a
+lista de ações. Antes de executar, `verify` confere:
 
-* o arquivo é do usuário, comum e sem permissão para grupo/outros;
-* o hash bate (plano não foi trocado depois de mostrado);
+* o hash bate (nada foi trocado depois de mostrado, nem a hora, para estender o prazo);
 * as ações ainda passam pelo esquema da IA (`agent.validate`) e continuam iguais;
-* o plano não passou de TTL segundos.
+* o plano não passou de TTL segundos e a hora não está no futuro (além da folga SKEW).
 
-Limite honesto: o hash fica no mesmo arquivo que o plano, então só pega adulteração
-parcial, acidente e troca entre mostrar e executar. Quem já escreve nesta pasta
-(0700, só você) pode refazer o arquivo inteiro; essa pessoa já é você.
+O arquivo em si (dono, modo, link, hardlink) é conferido em `state.read_pending`,
+no mesmo descritor de onde o conteúdo é lido.
+
+Limite honesto: o hash fica no mesmo arquivo que o plano, então só pega acidente,
+edição parcial e troca entre mostrar e executar. Quem já escreve nesta pasta
+(0700, só você) pode refazer o arquivo inteiro, hash incluído; essa pessoa já é você.
 """
 
 import hashlib
 import hmac
 import json
-import os
-import stat
+import math
+import re
+import secrets
 import time
 import unicodedata
+from urllib.parse import urlsplit
 
-from . import agent, paths
+from . import agent
 
 TTL = 120          # segundos que um plano pode esperar confirmação
+SKEW = 5           # folga de relógio: `criado` até 5 s no futuro ainda vale
 SHOW_LIMIT = 200   # caracteres de comando que cabem inteiros no aviso
-MIN_PROOF = 8      # dígitos do hash que provam que o usuário abriu o detalhe
+PREVIEW = 200      # quanto do início de um comando longo o aviso mostra
+MIN_PROOF = 12     # dígitos do hash que provam que o usuário abriu o detalhe
 COMMAND_KINDS = ("comando", "terminal")
+_NONCE = re.compile(r"^[0-9a-f]{32}$")
+# Categorias Unicode escritas como \u{hex}: controle, formato (bidi, largura zero…),
+# separadores de linha/parágrafo, espaços que não são o espaço comum, uso privado,
+# não atribuídos, substitutos e marcas de combinação.
+_ESCAPED = frozenset({"Cc", "Cf", "Zl", "Zp", "Zs", "Co", "Cn", "Cs", "Mn", "Me"})
 
 
-def digest(actions):
-    """SHA-256 do JSON canônico (chaves ordenadas, UTF-8) da lista de ações."""
-    raw = json.dumps(actions, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+def digest(core):
+    """SHA-256 do JSON canônico (chaves ordenadas, UTF-8)."""
+    raw = json.dumps(core, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _core(pending):
+    """O que o hash cobre, lido do próprio pending (None se faltar algo)."""
+    plan = pending.get("plano")
+    if not isinstance(plan, dict):
+        return None
+    return {"tipo": pending.get("tipo"), "origem": pending.get("origem"), "ouvido": pending.get("ouvido"),
+            "resposta": plan.get("resposta"), "criado": pending.get("criado"),
+            "nonce": pending.get("nonce"), "acoes": plan.get("acoes")}
+
+
+def new_pending(plan, heard, origin="voz", now=None):
+    """Pending de confirmação. `origin`: "voz" (fala) ou "texto" (`omarvox texto`)."""
+    pending = {"tipo": "confirmar", "plano": plan, "ouvido": heard, "origem": origin,
+               "criado": time.time() if now is None else now, "nonce": secrets.token_hex(16)}
+    pending["sha256"] = digest(_core(pending))
+    return pending
 
 
 def command_of(action):
@@ -43,15 +74,29 @@ def command_of(action):
 
 
 def visible(text):
-    """O comando literal, mas com caracteres invisíveis (controle, bidi, separadores)
-    escritos como \\u{hex}, para que nada se esconda no que está sendo mostrado."""
-    out = []
+    """O comando literal, mas com o que se esconde no olho (controle, bidi, largura
+    zero, espaços incomuns, marcas de combinação…) escrito como \\u{hex}. Letras
+    acentuadas comuns (é, ç) passam como estão."""
+    return "".join(ch if ch in "\n " or unicodedata.category(ch) not in _ESCAPED else f"\\u{{{ord(ch):x}}}"
+                   for ch in text)
+
+
+def non_ascii(text):
+    """Caracteres não ASCII do texto (sem repetir), com o nome Unicode."""
+    seen = {}
     for ch in text:
-        if ch == "\n" or (unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp") and ch != "\x7f"):
-            out.append(ch)
-        else:
-            out.append(f"\\u{{{ord(ch):x}}}")
-    return "".join(out)
+        if ord(ch) > 127 and ch not in seen:
+            seen[ch] = f"U+{ord(ch):04X} {unicodedata.name(ch, 'sem nome')}"
+    return list(seen.values())
+
+
+def preview(text):
+    """Início seguro de um comando longo. O corte é feito no texto ORIGINAL e só
+    depois escapado, então nunca parte um \\u{..} ao meio. Devolve também quantas
+    linhas ficam INTEIRAS de fora (a linha em que o corte cai conta como mostrada)."""
+    head, tail = text[:PREVIEW], text[PREVIEW:]
+    hidden = tail.count("\n") + (1 if tail and head.endswith("\n") else 0)
+    return {"inicio": visible(head), "tamanho": len(text), "linhas_ocultas": hidden}
 
 
 def is_long(actions):
@@ -61,30 +106,46 @@ def is_long(actions):
     return sum(len(c) for c in commands) > SHOW_LIMIT or any("\n" in c for c in commands)
 
 
-def file_ok(path=None):
-    """pending.json: arquivo comum, do usuário, sem acesso para grupo/outros, sem link."""
+def total_size(actions):
+    return sum(len(c) for c in map(command_of, actions) if c is not None)
+
+
+def code_of(pending):
+    """Código curto (prefixo do hash) que o aviso mostra e `confirmar --hash` aceita."""
+    return str((pending or {}).get("sha256", ""))[:MIN_PROOF]
+
+
+def host_of(url):
+    """Host de uma URL em forma ASCII (IDN vira punycode, para não enganar o olho)."""
     try:
-        info = os.lstat(path or paths.PENDING_FILE)
-    except OSError:
-        return False
-    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+        host = urlsplit(str(url)).hostname or ""
+    except ValueError:
+        return ""
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
 
 
 def verify(pending, now=None):
     """(ações verificadas, None) ou (None, "adulterado" | "expirado")."""
     now = time.time() if now is None else now
-    plan = pending.get("plano") if isinstance(pending, dict) else None
-    stored = plan.get("acoes") if isinstance(plan, dict) else None
-    wanted = pending.get("acoes_sha256") if isinstance(pending, dict) else None
-    if not file_ok() or not isinstance(stored, list) or not stored or not isinstance(wanted, str):
+    core = _core(pending) if isinstance(pending, dict) else None
+    stored = core["acoes"] if core else None
+    wanted = pending.get("sha256") if core else None
+    if (core is None or core["tipo"] != "confirmar" or not isinstance(stored, list) or not stored
+            or not isinstance(wanted, str) or not isinstance(core["nonce"], str) or not _NONCE.match(core["nonce"])
+            or not isinstance(core["ouvido"], str) or not isinstance(core["origem"], str)):
         return None, "adulterado"
-    if not hmac.compare_digest(digest(stored), wanted):
+    created = core["criado"]
+    if isinstance(created, bool) or not isinstance(created, (int, float)) or not math.isfinite(created):
         return None, "adulterado"
-    created = pending.get("criado")
-    if isinstance(created, bool) or not isinstance(created, (int, float)) or created > now + 5:
+    if not hmac.compare_digest(digest(core), wanted):
+        return None, "adulterado"
+    if created > now + SKEW:
         return None, "adulterado"
     try:  # o mesmo esquema que valida o que a IA devolve; nada fora dele executa
-        clean = agent.validate({"resposta": str(plan.get("resposta") or "ok"), "acoes": stored})["acoes"]
+        clean = agent.validate({"resposta": str(core["resposta"] or "ok"), "acoes": stored})["acoes"]
     except agent.AgentError:
         return None, "adulterado"
     if clean != stored:
@@ -96,29 +157,29 @@ def verify(pending, now=None):
 
 def proof_ok(pending, proof):
     """O prefixo do hash que `omarvox pendente` mostra (prova de que leu o detalhe)."""
-    wanted = str(pending.get("acoes_sha256", ""))
+    wanted = str((pending or {}).get("sha256", ""))
     proof = str(proof or "").strip().lower()
     return len(proof) >= MIN_PROOF and hmac.compare_digest(wanted[:len(proof)], proof)
 
 
-def new_pending(plan, heard, origin="voz", now=None):
-    return {"tipo": "confirmar", "plano": plan, "ouvido": heard, "origem": origin,
-            "criado": time.time() if now is None else now, "acoes_sha256": digest(plan["acoes"])}
-
-
-def detail(pending, now=None):
+def detail(pending, status="ok", now=None):
     """Tudo o que `omarvox pendente` mostra: comandos inteiros, hash, validade."""
     now = time.time() if now is None else now
-    actions, problem = verify(pending, now) if pending else (None, "nenhum")
-    shown = (pending or {}).get("plano", {}).get("acoes", []) if isinstance((pending or {}).get("plano"), dict) else []
+    if status == "ausente" or not isinstance(pending, dict) or pending.get("tipo") != "confirmar":
+        problem = None if status in ("ausente", "ok") else "adulterado"
+        return {"pendente": False, "valido": False, "problema": problem, "acoes": []}
+    actions, problem = verify(pending, now)
+    plan = pending.get("plano") if isinstance(pending.get("plano"), dict) else {}
+    shown = plan.get("acoes") if isinstance(plan.get("acoes"), list) else []
     items = []
-    for action in shown if isinstance(shown, list) else []:
+    for action in shown:
         cmd = command_of(action)
         items.append({"tipo": action.get("tipo") if isinstance(action, dict) else None,
                       "comando": visible(cmd) if cmd is not None else None,
-                      "tamanho": len(cmd) if cmd is not None else None})
-    created = (pending or {}).get("criado")
-    left = round(TTL - (now - created)) if isinstance(created, (int, float)) and not isinstance(created, bool) else None
-    return {"pendente": bool(pending and pending.get("tipo") == "confirmar"), "valido": actions is not None,
-            "problema": problem, "expira_em_s": left, "sha256": (pending or {}).get("acoes_sha256"),
-            "acoes": items}
+                      "tamanho": len(cmd) if cmd is not None else None,
+                      "nao_ascii": non_ascii(cmd) if cmd is not None else []})
+    created = pending.get("criado")
+    ok_time = isinstance(created, (int, float)) and not isinstance(created, bool) and math.isfinite(created)
+    return {"pendente": True, "valido": actions is not None, "problema": problem, "origem": pending.get("origem"),
+            "expira_em_s": round(TTL - (now - created)) if ok_time else None,
+            "sha256": pending.get("sha256"), "codigo": code_of(pending), "acoes": items}

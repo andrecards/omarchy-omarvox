@@ -150,9 +150,13 @@ def match(spoken, entries=None, clients=None):
 
 _CANCEL = re.compile(r"^(cancel[ae]?|cancelar|esquec[ae]|deixa pra la|nada|para|pare|nao precisa"
                      r"|never ?mind|forget it|stop|nothing)$")
-_YES = re.compile(r"^(sim|pode|pode sim|confirmo|confirma|confirmar|ok|okay|beleza|manda ver|faca|faz|vai|claro"
-                  r"|yes|yeah|yep|sure|do it|go ahead|confirm)\b")
-_NO = re.compile(r"^(nao|negativo|cancel[ae]?|cancelar|para|pare|deixa|no|nope|don't|dont|stop)\b")
+# A frase INTEIRA tem de ser um "sim" ou um "não" (a pontuação do fim é ignorada).
+# "sim, mas primeiro apague tudo" não confirma e "não sei" não cancela: viram pedido novo.
+_YES = re.compile(r"^(sim|pode|pode sim|sim pode|sim por favor|confirmo|confirma|confirmar|ok|okay|beleza"
+                  r"|manda ver|faca|faz|vai|claro|claro que sim"
+                  r"|yes|yeah|yep|sure|do it|go ahead|yes go ahead|yes please|confirm)$")
+_NO = re.compile(r"^(nao|negativo|cancel[ae]?|cancelar|para|pare|deixa|deixa pra la|nao obrigado|nao pode"
+                 r"|no|nope|no thanks|don't|dont|stop)$")
 
 
 def is_cancel(spoken):
@@ -160,7 +164,8 @@ def is_cancel(spoken):
 
 
 def yes_or_no(spoken):
-    t = normalize(spoken)
+    """True (sim), False (não) ou None (qualquer outra frase: assunto novo)."""
+    t = re.sub(r"\.\s+", " ", normalize(spoken))
     if _NO.match(t):
         return False
     if _YES.match(t):
