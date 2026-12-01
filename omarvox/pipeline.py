@@ -3,6 +3,7 @@
 Cada mudança de fase vai para o state.json, que o QML desenha na ilha.
 """
 
+import errno
 import fcntl
 import json
 import os
@@ -20,14 +21,53 @@ from .text import strip_wake
 OK, FAILED, USAGE, WAITING, BLOCKED, BUSY, REFUSED, NOTHING = range(8)
 
 
+_LOG_WARNED = False
+
+
+def _errno_name(exc):
+    return errno.errorcode.get(getattr(exc, "errno", None) or 0, type(exc).__name__)
+
+
+def _warn_log_failed(exc):
+    """Um aviso por sessão (marcador na pasta de runtime) de que o histórico não foi
+    gravado. Só o motivo genérico: nunca o comando nem o texto do pedido."""
+    global _LOG_WARNED
+    if _LOG_WARNED:
+        return
+    _LOG_WARNED = True
+    try:
+        os.close(os.open(paths.RUNTIME / "log-falhou",
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    except FileExistsError:
+        return  # já avisado nesta sessão
+    except OSError:
+        pass  # sem marcador: avisa uma vez por processo
+    try:
+        notify(tr("log_failed_title"), tr("log_failed", reason=_errno_name(exc)))
+    except OSError:  # sem notify-send
+        pass
+
+
 def log(event, **data):
-    paths.ensure_dirs()
+    """Acrescenta ao histórico (JSON por linha). Nunca derruba o turno: se não dá para
+    gravar (histórico é link simbólico, sem permissão, disco cheio…), avisa uma vez e segue."""
     record = {"quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "evento": event, **data}
-    # Histórico só seu: 0600 ao criar e, se já existia mais aberto, apertado.
-    fd = os.open(paths.LOG_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as handle:
-        os.fchmod(handle.fileno(), 0o600)
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    try:
+        paths.ensure_dirs()
+        # Histórico só seu: 0600 ao criar e, se já existia mais aberto, apertado.
+        fd = os.open(paths.LOG_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(line)
+    except OSError as exc:
+        _warn_log_failed(exc)
+        return False
+    try:
+        (paths.RUNTIME / "log-falhou").unlink(missing_ok=True)  # voltou a gravar: o próximo problema avisa de novo
+    except OSError:
+        pass
+    return True
 
 
 def notify(title, body):
@@ -39,18 +79,31 @@ class _Lock:
     """Um turno por vez; quem chega no meio não ganha o lock (`__enter__` devolve False)."""
 
     def __enter__(self):
-        paths.ensure_dirs()
         self._acquired = False
-        # Anexar ("a"), nunca truncar: quem perde a disputa não mexe em nada do dono.
-        fd = os.open(paths.LOCK_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        self.handle = os.fdopen(fd, "a")
+        self.handle = None
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.handle.close()
+            paths.ensure_dirs()
+            # Anexar ("a"), nunca truncar: quem perde a disputa não mexe em nada do dono.
+            fd = os.open(paths.LOCK_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            try:
+                self.handle = os.fdopen(fd, "a")
+            except BaseException:
+                os.close(fd)
+                raise
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:  # outro turno é o dono: é só "ocupado"
+                self.handle.close()
+                return False
+            paths.PIPELINE_PID.write_text(str(os.getpid()))
+        except OSError as exc:
+            # Arquivo de lock ilegível ou link simbólico, pasta recusada, pid não gravável:
+            # não adquiriu. Solta o que abriu, não apaga o pid de ninguém e registra o motivo.
+            if self.handle is not None:
+                self.handle.close()
+            log("lock-indisponivel", motivo=_errno_name(exc))
             return False
         self._acquired = True
-        paths.PIPELINE_PID.write_text(str(os.getpid()))
         return True
 
     def __exit__(self, *exc):
@@ -218,6 +271,10 @@ def process_recording():
     """Chamado pelo gravador: transcreve o WAV e executa o pedido."""
     with _Lock() as acquired:
         if not acquired:
+            # Outro turno está em andamento (ou o lock está inutilizável): a fala não executa
+            # nada e não mexe no pending nem no estado dele. O áudio não fica no disco.
+            paths.WAV_FILE.unlink(missing_ok=True)
+            log("ocupado", origem="voz")
             return
         state.write(state.TRANSCRIBING, tr("transcribing"), "")
         try:

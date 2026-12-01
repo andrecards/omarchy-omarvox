@@ -129,6 +129,13 @@ pelo nome, abrir um endereço `http(s)` e os comandos fixos do próprio Omarvox
   | `6` | recusado: expirado (mais de 2 minutos) ou adulterado |
   | `7` | nada aguardando confirmação |
 
+- **Um turno por vez.** A voz, o `omarvox texto` e o `omarvox confirmar` pegam o mesmo
+  lock do pipeline, então um “sim” falado não roda enquanto outro turno (ou um
+  `confirmar`) segura o plano pendente: quem perde não executa nada, não mexe no plano
+  nem no estado, e a gravação é apagada (o `confirmar` sai com `5`). Um arquivo de lock
+  que não dá para usar (link simbólico, sem permissão) conta como ocupado e fica
+  registrado no histórico. Se o próprio histórico não puder ser gravado, o turno
+  continua e você recebe uma notificação por sessão (só o motivo, nunca o comando).
 - Um comando que o próprio Omarvox roda recebe `OMARVOX_EXECUTANDO=1`, e
   `omarvox confirmar` e `omarvox texto` se recusam quando ela existe. O guard também
   bloqueia comandos que citam `omarvox` junto de `confirmar`/`texto`, interpretadores

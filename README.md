@@ -168,6 +168,13 @@ brightness, lock, screenshot, close window).
   | `6` | refused: expired (over 2 minutes) or tampered |
   | `7` | nothing is waiting for confirmation |
 
+- **One turn at a time.** Voice, `omarvox texto` and `omarvox confirmar` all take the
+  same pipeline lock, so a spoken "yes" can't run while another turn (or a `confirmar`)
+  holds the pending plan: the loser runs nothing, leaves the plan and the state alone,
+  and its recording is deleted (`confirmar` exits `5`). A lock file that can't be used
+  (symlink, no permission) counts as busy and is noted in the history. If the history
+  itself can't be written, the turn goes on and you get one notification per session
+  (reason only, never the command).
 - A command Omarvox itself runs gets `OMARVOX_EXECUTANDO=1`, and `omarvox confirmar`
   and `omarvox texto` refuse to run when it is set. The guard also blocks commands that
   name `omarvox` together with `confirmar`/`texto`, interpreters (`python3 -m omarvox`,

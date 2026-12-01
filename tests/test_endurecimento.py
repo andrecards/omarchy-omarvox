@@ -622,12 +622,11 @@ class LogFileTest(Base):
         self.assertEqual(paths.LOG_FILE.stat().st_mode & 0o777, 0o600)
         self.assertEqual([e["evento"] for e in self.events()], ["velho", "novo"])
 
-    def test_symlinked_log_is_not_followed(self):
+    def test_symlinked_log_is_not_followed_and_does_not_raise(self):
         target = self.tmp / "alvo.txt"
         target.write_text("intacto")
         paths.LOG_FILE.symlink_to(target)
-        with self.assertRaises(OSError):
-            pipeline.log("x")
+        self.assertFalse(pipeline.log("x"))  # não levanta
         self.assertEqual(target.read_text(), "intacto")
 
 
@@ -750,6 +749,285 @@ class RepoGuardsTest(Base):
             self.assertEqual(pipeline.confirm(), pipeline.OK)
 
 
+# ---------------------------------------------------------------- 14) fala e texto: um turno por vez
+RACE_LAUNCHER = """
+import os, runpy, sys, time
+sys.path.insert(0, {root!r})
+from omarvox import agent, audio, pipeline
+def no_ai(*a, **k):
+    raise agent.AgentError("sem IA no teste")
+agent.plan_with_fallback = no_ai          # "sim" sem plano pendente nunca chama a IA de verdade
+from omarvox import confirmacao
+_verify = confirmacao.verify
+def slow_verify(*a, **k):                 # alarga a janela entre ler/conferir o pending e apagá-lo:
+    result = _verify(*a, **k)             # sem o lock, os três processos executariam o comando
+    time.sleep(0.4)
+    return result
+confirmacao.verify = slow_verify
+audio.transcribe = lambda path: "sim"     # a fala já transcrita
+while not os.path.exists({go!r}):
+    time.sleep(0.002)
+mode = sys.argv[1]
+if mode == "voz":
+    pipeline.process_recording()
+else:
+    sys.argv = [{cli!r}] + sys.argv[2:]
+    runpy.run_path({cli!r}, run_name="__main__")
+"""
+
+
+class VoiceTextRaceTest(unittest.TestCase):
+    """O "sim" por voz, o `omarvox texto sim` e o `omarvox confirmar` disputam o MESMO plano
+    pendente, em processos reais: o comando tem de rodar exatamente uma vez."""
+
+    ROUNDS = 3
+
+    def one_round(self):
+        tmp = Path(tempfile.mkdtemp())
+        run = tmp / "run"
+        (run / "omarvox").mkdir(parents=True, mode=0o700)
+        run.chmod(0o700)
+        counter, go = tmp / "ran.log", tmp / "go"
+        action = cmd(f"echo ran >> {counter}; sleep 1", "x")
+        pending = confirmacao.new_pending({"resposta": "ok", "pergunta": None, "acoes": [action]}, "pedido")
+        fd = os.open(run / "omarvox" / "pending.json", os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            json.dump(pending, handle)
+        (run / "omarvox" / "gravacao.wav").write_bytes(b"RIFF")  # o que a voz teria gravado
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "XDG_RUNTIME_DIR": str(run),
+               "XDG_STATE_HOME": str(tmp / "st"), "XDG_CONFIG_HOME": str(tmp / "cfg"), "OMARVOX_LANGUAGE": "pt-BR"}
+        script = RACE_LAUNCHER.format(root=str(ROOT), go=str(go), cli=str(ROOT / "bin" / "omarvox"))
+        procs = [subprocess.Popen([sys.executable, "-I", "-c", script, *args], env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                 for args in (("voz",), ("texto", "texto", "sim"), ("confirmar", "confirmar"))]
+        time.sleep(0.6)  # todos já importaram e esperam o sinal
+        go.touch()
+        results = []
+        for proc in procs:
+            out, err = proc.communicate(timeout=60)
+            results.append((proc.returncode, err))
+        return tmp, counter, results
+
+    def test_exactly_one_of_the_three_executes_and_none_crashes(self):
+        for _ in range(self.ROUNDS):
+            tmp, counter, results = self.one_round()
+            self.assertEqual(counter.read_text().count("ran"), 1, results)  # nunca duas, nunca zero
+            for code, err in results:
+                self.assertNotIn("Traceback", err)
+                self.assertIn(code, (0, pipeline.BUSY, pipeline.NOTHING), results)
+            self.assertFalse((tmp / "run" / "omarvox" / "pending.json").exists())
+            self.assertFalse((tmp / "run" / "omarvox" / "pipeline.pid").exists())
+            state_file = json.loads((tmp / "run" / "omarvox" / "state.json").read_text())
+            self.assertEqual(state_file["fase"], "concluido")
+            self.assertFalse((tmp / "run" / "omarvox" / "gravacao.wav").exists())
+
+    def test_voice_that_loses_the_lock_runs_nothing_and_touches_nothing(self):
+        self.assertIn("process_recording", (ROOT / "omarvox" / "pipeline.py").read_text())
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            with patched_runtime(tmp):
+                ran = []
+                with mock.patch.object(executor, "run", side_effect=lambda a: ran.append(a) or ""), \
+                        mock.patch.object(pipeline, "notify"):
+                    pending = confirmacao.new_pending(self_plan(cmd("ls")), "pedido")
+                    state.save_pending(pending)
+                    state.write(state.CONFIRM, "Confirma?", "pedido")
+                    before = (paths.STATE_FILE.read_text(), paths.PENDING_FILE.read_text())
+                    paths.WAV_FILE.write_bytes(b"RIFF")
+                    with pipeline._Lock() as owner, \
+                            mock.patch.object(pipeline.audio, "transcribe") as transcribe, \
+                            mock.patch.object(pipeline, "handle_text") as handle:
+                        self.assertTrue(owner)
+                        pipeline.process_recording()
+                    transcribe.assert_not_called()
+                    handle.assert_not_called()
+                    self.assertEqual(ran, [])
+                    self.assertEqual((paths.STATE_FILE.read_text(), paths.PENDING_FILE.read_text()), before)
+                    self.assertFalse(paths.WAV_FILE.exists())  # o áudio de quem perdeu não fica no disco
+                    events = [json.loads(line) for line in paths.LOG_FILE.read_text().splitlines()]
+                    self.assertEqual([(e["evento"], e["origem"]) for e in events], [("ocupado", "voz")])
+
+
+def self_plan(*actions):
+    return {"resposta": "ok", "pergunta": None, "acoes": list(actions)}
+
+
+class patched_runtime:
+    """Aponta paths para uma pasta temporária (como o Base, mas como gerenciador de contexto)."""
+
+    def __init__(self, tmp):
+        from test_confirmacao import patched
+        self.patch = patched(tmp)
+
+    def __enter__(self):
+        self.patch.start()
+
+    def __exit__(self, *exc):
+        self.patch.stop()
+
+
+# ---------------------------------------------------------------- 15) lock inutilizável
+class LockUnusableTest(Base):
+    def last_event(self):
+        return self.events()[-1]
+
+    def test_symlinked_lock_file_is_not_acquired_and_nothing_is_touched(self):
+        target = self.tmp / "alvo.lock"
+        target.write_text("intacto")
+        paths.LOCK_FILE.symlink_to(target)
+        paths.PIPELINE_PID.write_text("4242")  # pid de um dono qualquer
+        with pipeline._Lock() as acquired:
+            self.assertFalse(acquired)
+        self.assertEqual(target.read_text(), "intacto")
+        self.assertEqual(paths.PIPELINE_PID.read_text(), "4242")  # ninguém apagou o pid
+        self.assertEqual(self.last_event()["evento"], "lock-indisponivel")
+        self.assertEqual(self.last_event()["motivo"], "ELOOP")
+
+    def test_text_and_confirm_run_nothing_and_confirm_reports_busy(self):
+        paths.LOCK_FILE.symlink_to(self.tmp / "alvo.lock")
+        self.ask(cmd("ls"))
+        pipeline.text("sim")                                      # `texto` ocupado não faz nada (como antes)
+        self.assertEqual(pipeline.confirm_locked(), pipeline.BUSY)
+        self.assertEqual(self.ran, [])
+        self.assertIsNotNone(state.load_pending())  # o plano continua esperando
+
+    def test_other_unusable_locks_do_not_raise(self):
+        paths.LOCK_FILE.mkdir()  # é uma pasta: EISDIR
+        with pipeline._Lock() as acquired:
+            self.assertFalse(acquired)
+        self.assertEqual(self.last_event()["motivo"], "EISDIR")
+        paths.LOCK_FILE.rmdir()
+        if os.geteuid() != 0:  # root abre qualquer coisa
+            paths.LOCK_FILE.write_text("")
+            paths.LOCK_FILE.chmod(0o000)
+            with pipeline._Lock() as acquired:
+                self.assertFalse(acquired)
+            self.assertEqual(self.last_event()["motivo"], "EACCES")
+            paths.LOCK_FILE.chmod(0o600)
+
+    def test_pid_file_that_cannot_be_written_releases_the_lock(self):
+        paths.PIPELINE_PID.mkdir()  # write_text falha com EISDIR depois de ter o flock
+        with pipeline._Lock() as acquired:
+            self.assertFalse(acquired)
+        self.assertEqual(self.last_event()["evento"], "lock-indisponivel")
+        probe = os.open(paths.LOCK_FILE, os.O_WRONLY)
+        try:
+            import fcntl
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # não ficou preso
+        finally:
+            os.close(probe)
+        self.assertTrue(paths.PIPELINE_PID.is_dir())  # e o que não era dele não foi mexido
+
+    def test_runtime_dir_refused_means_not_acquired_without_raising(self):
+        with mock.patch.object(paths, "ensure_dirs", side_effect=PermissionError("pasta não é sua")):
+            with pipeline._Lock() as acquired:
+                self.assertFalse(acquired)
+
+    def test_the_owner_still_wins_normally(self):
+        with pipeline._Lock() as acquired:
+            self.assertTrue(acquired)
+        self.assertFalse(paths.PIPELINE_PID.exists())
+
+    def test_cli_confirmar_with_a_symlinked_lock_exits_5_without_traceback(self):
+        base = Path(tempfile.mkdtemp())
+        run = base / "run"
+        (run / "omarvox").mkdir(parents=True, mode=0o700)
+        run.chmod(0o700)
+        (run / "omarvox" / "pipeline.lock").symlink_to(base / "alvo.lock")
+        env = {"PATH": os.environ["PATH"], "HOME": str(base), "XDG_RUNTIME_DIR": str(run),
+               "XDG_STATE_HOME": str(base / "st"), "XDG_CONFIG_HOME": str(base / "cfg"), "OMARVOX_LANGUAGE": "pt-BR"}
+        result = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "omarvox"), "confirmar"], env=env,
+                                capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, pipeline.BUSY)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("lock", result.stderr)
+        self.assertFalse((base / "alvo.lock").exists())
+
+
+# ---------------------------------------------------------------- 16) histórico inutilizável
+class LogNeverBreaksTheTurnTest(Base):
+    SECRET_COMMAND = "echo segredo-do-comando-123"
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(pipeline, "_LOG_WARNED", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.target = self.tmp / "alvo.txt"
+        self.target.write_text("intacto")
+        paths.LOG_FILE.symlink_to(self.target)
+
+    def notifications(self):
+        return pipeline.notify.call_args_list
+
+    def test_symlinked_history_does_not_raise_and_is_not_followed(self):
+        self.assertFalse(pipeline.log("x", ouvido=self.SECRET_COMMAND))
+        self.assertEqual(self.target.read_text(), "intacto")
+
+    def test_one_warning_only_and_it_never_exposes_the_command(self):
+        for _ in range(4):
+            pipeline.log("x", ouvido=self.SECRET_COMMAND, acoes=[cmd(self.SECRET_COMMAND)])
+        self.assertEqual(len(self.notifications()), 1)
+        title, body = self.notifications()[0].args
+        self.assertNotIn("segredo", title + body)
+        self.assertIn("ELOOP", body)
+        self.assertIn("histórico", title)
+
+    def test_the_warning_is_once_per_session_even_across_processes(self):
+        pipeline.log("x")
+        with mock.patch.object(pipeline, "_LOG_WARNED", False):  # "outro processo" da mesma sessão
+            pipeline.log("y")
+        self.assertEqual(len(self.notifications()), 1)
+        self.assertTrue((paths.RUNTIME / "log-falhou").exists())
+
+    def test_it_warns_again_after_the_history_recovers_and_breaks_again(self):
+        pipeline.log("x")
+        paths.LOG_FILE.unlink()
+        self.assertTrue(pipeline.log("ok"))                       # voltou a gravar
+        self.assertFalse((paths.RUNTIME / "log-falhou").exists())
+        paths.LOG_FILE.unlink()
+        paths.LOG_FILE.symlink_to(self.target)
+        with mock.patch.object(pipeline, "_LOG_WARNED", False):
+            pipeline.log("z")
+        self.assertEqual(len(self.notifications()), 2)
+
+    def test_missing_notify_send_is_not_fatal(self):
+        pipeline.notify.side_effect = FileNotFoundError("notify-send")
+        self.assertFalse(pipeline.log("x"))
+
+    def test_unwritable_history_file_also_does_not_raise(self):
+        if os.geteuid() == 0:
+            self.skipTest("root escreve em tudo")
+        paths.LOG_FILE.unlink()
+        paths.LOG_FILE.write_text("")
+        paths.LOG_FILE.chmod(0o400)
+        self.assertFalse(pipeline.log("x"))
+        paths.LOG_FILE.chmod(0o600)
+
+    def test_a_whole_turn_goes_on_with_a_broken_history(self):
+        action = cmd(self.SECRET_COMMAND, "x")
+        self.ask(action)
+        self.assertEqual(state.read()["fase"], "confirmar")      # o pedido de confirmação saiu
+        self.assertIsNotNone(state.load_pending())
+        pipeline.handle_text("sim")
+        self.assertEqual(self.ran, [action])                       # e a confirmação executou
+        self.assertEqual(state.read()["fase"], "concluido")
+        self.assertEqual(self.target.read_text(), "intacto")
+        self.assertEqual(len(self.notifications()), 1)
+        for call in self.notifications():
+            self.assertNotIn("segredo", " ".join(call.args))
+
+    def test_refusals_and_blocks_also_survive(self):
+        self.ask(cmd("sudo reboot"))
+        self.assertEqual(state.read()["fase"], "erro")
+        self.ask(cmd("ls"))
+        data = self.pending()
+        data["plano"]["acoes"][0]["cmd"] = "id"
+        self.write_pending(data)
+        self.assertEqual(pipeline.confirm(), pipeline.REFUSED)    # recusa que registra no histórico
+        self.assertEqual(self.ran, [])
+
+
 class DocsRound2Test(unittest.TestCase):
     def test_readmes_document_the_exit_codes_the_digest_and_the_limits(self):
         for name, phrase in (("README.md", "whole-phrase"), ("README.pt-BR.md", "frase inteira")):
@@ -762,6 +1040,8 @@ class DocsRound2Test(unittest.TestCase):
             self.assertNotIn("hash of the actions", text)
         self.assertIn("obfuscation", (ROOT / "README.md").read_text())
         self.assertIn("ofuscação", (ROOT / "README.pt-BR.md").read_text())
+        self.assertIn("one turn at a time", (ROOT / "README.md").read_text().lower())
+        self.assertIn("um turno por vez", (ROOT / "README.pt-BR.md").read_text().lower())
         self.assertIn("discards the plan", (ROOT / "README.md").read_text())
         self.assertIn("descarta o plano", (ROOT / "README.pt-BR.md").read_text())
 
