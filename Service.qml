@@ -50,10 +50,43 @@ Item {
     omarvox.run(["fechar"])
   }
 
+  // Comando de shell a confirmar: o texto exato vem do Python em `comando` (só com
+  // invisíveis escritos como \u{..}). O que a IA escreveu em `descricao` é só um rótulo.
+  readonly property bool hasLongCommand: {
+    for (var i = 0; i < omarvox.actions.length; i++)
+      if (omarvox.actions[i] && omarvox.actions[i].longo === true) return true
+    return false
+  }
+
+  // Uma linha por ação. A lógica de corte e escape é do Python (marcada em `inicio`,
+  // `linhas_ocultas`, `nao_ascii`, `host`): aqui só se monta o texto, sem cortar nada.
+  function actionLine(a) {
+    if (!a) return ""
+    if (typeof a.comando !== "string") {
+      // abrir_url: o host vem destacado entre colchetes (IDN já em punycode).
+      var label = String(a.descricao || "")
+      return (typeof a.host === "string" && a.host !== "") ? "[" + a.host + "] " + label : label
+    }
+    var warn = a.nao_ascii === true ? "  ⚠ " + strings.t("confirm.nonascii") : ""
+    if (a.longo !== true) return a.comando + warn
+    // Longo: o início (cortado no Python), o tamanho e quantas linhas ficam de fora;
+    // o texto inteiro está em `omarvox pendente`.
+    var hidden = Number(a.linhas_ocultas) > 0 ? ", +" + a.linhas_ocultas + " " + strings.t("confirm.lines") : ""
+    return String(a.inicio || "") + "… " + strings.t("confirm.chars").arg(a.tamanho) + hidden + warn
+  }
+
+  function compactConfirm() {
+    // Plano longo: a mensagem já traz o código e o que digitar (uma linha).
+    if (root.hasLongCommand) return strings.t("compact.confirm").arg(root.firstLine)
+    var lines = []
+    for (var i = 0; i < omarvox.actions.length; i++) lines.push(root.actionLine(omarvox.actions[i]))
+    return strings.t("compact.confirm").arg(lines.join("\n"))
+  }
+
   function compactText() {
     switch (root.phase) {
     case "transcrevendo": return strings.t("phase.transcrevendo") + "…"
-    case "confirmar": return strings.t("compact.confirm").arg(root.firstLine)
+    case "confirmar": return omarvox.actions.length > 0 ? root.compactConfirm() : strings.t("compact.confirm").arg(root.firstLine)
     case "ouvindo":
     case "pensando":
     case "executando":
@@ -211,8 +244,9 @@ Item {
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
-          wrapMode: Text.Wrap
-          maximumLineCount: 4
+          wrapMode: root.phase === "confirmar" ? Text.WrapAnywhere : Text.Wrap
+          // Confirmando, nada pode ficar escondido por corte de linhas.
+          maximumLineCount: root.phase === "confirmar" ? 1000 : 4
           elide: Text.ElideRight
           width: card.width - card.borderLeft - card.borderRight - 2 * card.padX - icon.implicitWidth - compactRow.spacing
         }
@@ -258,7 +292,7 @@ Item {
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           wrapMode: Text.Wrap
-          maximumLineCount: 8
+          maximumLineCount: root.phase === "confirmar" ? 1000 : 8
           elide: Text.ElideRight
         }
 
@@ -268,13 +302,14 @@ Item {
             required property var modelData
             width: parent ? parent.width : 0
             textFormat: Text.PlainText
-            text: "• " + String(modelData.descricao || "").slice(0, 200)
-              + "  [" + strings.t("risk." + String(modelData.risco || "medio")) + "]"
+            // Comando: o texto exato, sem cortar (só o "longo" mostra início + tamanho).
+            text: (typeof modelData.comando === "string" ? "$ " : "• ") + root.actionLine(modelData)
+              + "  [" + strings.t("risk." + String(modelData.risco || "alto")) + "]"
             color: root.riskColor(String(modelData.risco || ""))
             font.family: Style.font.family
             font.pixelSize: Style.font.body
-            wrapMode: Text.Wrap
-            maximumLineCount: 3
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: root.phase === "confirmar" ? 1000 : 3
             elide: Text.ElideRight
           }
         }
@@ -286,6 +321,7 @@ Item {
 
           Button {
             visible: root.phase === "confirmar"
+            enabled: !root.hasLongCommand  // longo: o código e o comando a digitar estão na mensagem acima
             bordered: true
             text: strings.t("action.confirm")
             onClicked: omarvox.run(["confirmar"])

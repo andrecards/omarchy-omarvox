@@ -3,6 +3,7 @@
 Cada mudança de fase vai para o state.json, que o QML desenha na ilha.
 """
 
+import errno
 import fcntl
 import json
 import os
@@ -11,16 +12,62 @@ import signal
 import subprocess
 import time
 
-from . import agent, audio, config, executor, fastpath, guard, modelos, paths, state
+from . import agent, audio, config, confirmacao, executor, fastpath, guard, modelos, paths, state
 from .i18n import t as tr
 from .text import strip_wake
 
 
+# Códigos de saída de `omarvox confirmar` (documentados no --help e no README).
+OK, FAILED, USAGE, WAITING, BLOCKED, BUSY, REFUSED, NOTHING = range(8)
+
+
+_LOG_WARNED = False
+
+
+def _errno_name(exc):
+    return errno.errorcode.get(getattr(exc, "errno", None) or 0, type(exc).__name__)
+
+
+def _warn_log_failed(exc):
+    """Um aviso por sessão (marcador na pasta de runtime) de que o histórico não foi
+    gravado. Só o motivo genérico: nunca o comando nem o texto do pedido."""
+    global _LOG_WARNED
+    if _LOG_WARNED:
+        return
+    _LOG_WARNED = True
+    try:
+        os.close(os.open(paths.RUNTIME / "log-falhou",
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    except FileExistsError:
+        return  # já avisado nesta sessão
+    except OSError:
+        pass  # sem marcador: avisa uma vez por processo
+    try:
+        notify(tr("log_failed_title"), tr("log_failed", reason=_errno_name(exc)))
+    except OSError:  # sem notify-send
+        pass
+
+
 def log(event, **data):
-    paths.ensure_dirs()
+    """Acrescenta ao histórico (JSON por linha). Nunca derruba o turno: se não dá para
+    gravar (histórico é link simbólico, sem permissão, disco cheio…), avisa uma vez e segue."""
     record = {"quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "evento": event, **data}
-    with open(paths.LOG_FILE, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    try:
+        paths.ensure_dirs()
+        # Histórico só seu: 0600 ao criar e, se já existia mais aberto, apertado.
+        fd = os.open(paths.LOG_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(line)
+    except OSError as exc:
+        _warn_log_failed(exc)
+        return False
+    try:
+        (paths.RUNTIME / "log-falhou").unlink(missing_ok=True)  # voltou a gravar: o próximo problema avisa de novo
+    except OSError:
+        pass
+    return True
 
 
 def notify(title, body):
@@ -29,30 +76,62 @@ def notify(title, body):
 
 
 class _Lock:
-    """Um turno por vez; um segundo pedido no meio é ignorado."""
+    """Um turno por vez; quem chega no meio não ganha o lock (`__enter__` devolve False)."""
 
     def __enter__(self):
-        paths.ensure_dirs()
-        self.handle = open(paths.LOCK_FILE, "w")
+        self._acquired = False
+        self.handle = None
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.handle.close()
+            paths.ensure_dirs()
+            # Anexar ("a"), nunca truncar: quem perde a disputa não mexe em nada do dono.
+            fd = os.open(paths.LOCK_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            try:
+                self.handle = os.fdopen(fd, "a")
+            except BaseException:
+                os.close(fd)
+                raise
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:  # outro turno é o dono: é só "ocupado"
+                self.handle.close()
+                return False
+            paths.PIPELINE_PID.write_text(str(os.getpid()))
+        except OSError as exc:
+            # Arquivo de lock ilegível ou link simbólico, pasta recusada, pid não gravável:
+            # não adquiriu. Solta o que abriu, não apaga o pid de ninguém e registra o motivo.
+            if self.handle is not None:
+                self.handle.close()
+            log("lock-indisponivel", motivo=_errno_name(exc))
             return False
-        paths.PIPELINE_PID.write_text(str(os.getpid()))
+        self._acquired = True
         return True
 
     def __exit__(self, *exc):
-        paths.PIPELINE_PID.unlink(missing_ok=True)
-        self.handle.close()
+        if self._acquired:  # só o dono apaga o pid e solta o lock
+            paths.PIPELINE_PID.unlink(missing_ok=True)
+            self.handle.close()
 
 
 def _views(actions, extra):
-    """Ações com descrição e risco para mostrar na ilha."""
+    """Ações com descrição e risco para mostrar na ilha.
+
+    Comando de shell leva também o texto EXATO (`comando`, só com invisíveis
+    escritos como \\u{hex}), o `tamanho`, `longo`, o `inicio` já cortado em lugar seguro
+    com as `linhas_ocultas`, e `nao_ascii`: o que a IA escreveu em `descricao` é só um
+    rótulo e não prova o que vai rodar. `abrir_url` leva o `host` (IDN em punycode).
+    """
     views = []
+    long = confirmacao.is_long(actions)
     for action in actions:
         level, reason = guard.classify(action, extra)
-        views.append({"descricao": executor.describe(action), "risco": level, "motivo": reason})
+        view = {"descricao": executor.describe(action), "risco": level, "motivo": reason}
+        cmd = confirmacao.command_of(action)
+        if cmd is not None:
+            view.update(comando=confirmacao.visible(cmd), longo=long, nao_ascii=any(ord(c) > 127 for c in cmd),
+                        **confirmacao.preview(cmd))
+        elif action.get("tipo") == "abrir_url":
+            view["host"] = confirmacao.host_of(action.get("url"))
+        views.append(view)
     return views
 
 
@@ -60,8 +139,6 @@ def execute(plan, heard):
     cfg = config.load()
     views = _views(plan["acoes"], cfg["barreira"])
     state.write(state.EXECUTING, plan.get("resposta") or tr("running"), heard, views)
-    if any(v["risco"] == guard.MEDIUM for v in views):
-        notify(tr("notify_will_run"), "\n".join(v["descricao"] for v in views))
     outputs, failures = [], []
     for action, view in zip(plan["acoes"], views):
         try:
@@ -73,15 +150,17 @@ def execute(plan, heard):
     log("executou", ouvido=heard, acoes=plan["acoes"], saidas=outputs, falhas=failures)
     if failures:
         state.write(state.ERROR, tr("failed", details="; ".join(failures)), heard, views)
-        return
+        return FAILED
     message = plan.get("resposta") or tr("done")
     if outputs:
         message += "\n" + "\n".join(outputs)[-300:]
     state.write(state.DONE, message, heard, views)
+    return OK
 
 
-def handle_plan(plan, request, heard, context):
-    """Decide entre perguntar, recusar, pedir confirmação ou executar."""
+def handle_plan(plan, request, heard, context, origin="voz"):
+    """Decide entre perguntar, recusar, pedir confirmação ou executar.
+    `origin`: de onde veio o pedido ("voz" ou "texto"); fica registrado no plano pendente."""
     cfg = config.load()
     if plan.get("pergunta"):
         state.save_pending({"tipo": "perguntar", "pedido": request, "contexto": context,
@@ -100,28 +179,40 @@ def handle_plan(plan, request, heard, context):
         state.write(state.DONE, plan.get("resposta") or tr("nothing_to_do"), heard)
         return
     if any(v["risco"] == guard.HIGH for v in views):
-        state.save_pending({"tipo": "confirmar", "plano": plan, "ouvido": heard})
-        log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"])
-        state.write(state.CONFIRM, plan.get("resposta") or tr("confirm_q"), heard, views)
+        pending = confirmacao.new_pending(plan, heard, origin)
+        state.save_pending(pending)
+        log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"], sha256=pending["sha256"], origem=origin)
+        if confirmacao.is_long(plan["acoes"]):  # o código aparece na própria ilha
+            message = tr("confirm_long", size=confirmacao.total_size(plan["acoes"]), code=confirmacao.code_of(pending))
+        else:
+            message = plan.get("resposta") or tr("confirm_q")
+        state.write(state.CONFIRM, message, heard, views)
         return
     execute(plan, heard)
 
 
-def handle_text(spoken):
-    """Um turno a partir do texto (falado ou digitado)."""
+def handle_text(spoken, origin="voz"):
+    """Um turno a partir do texto (falado ou digitado). `origin`: "voz" ou "texto"."""
     heard = strip_wake(spoken, config.load()["nomes"])
     if not heard:
         state.write(state.ERROR, tr("not_understood"), spoken)
         return
-    pending = state.load_pending()
+    pending, status = state.read_pending()
+
+    if status in ("inseguro", "corrompido"):
+        # Um "sim" ou "não" sobre um arquivo em que não dá para confiar: recusa, não executa.
+        if fastpath.yes_or_no(heard) is not None:
+            return _refuse_confirmation("tampered", heard)
+        state.clear_pending()
 
     if pending and pending.get("tipo") == "confirmar":
+        # Só a frase inteira "sim"/"não" decide. Qualquer outra (inclusive "sim, mas primeiro…"
+        # e "não sei") é assunto novo: descarta o plano que esperava e trata como pedido novo.
         answer = fastpath.yes_or_no(heard)
         if answer is True:
             return confirm()
         if answer is False:
             return cancel()
-        # Outra frase: descarta a confirmação e trata como pedido novo.
         state.clear_pending()
         pending = None
 
@@ -130,8 +221,11 @@ def handle_text(spoken):
 
     request, context = heard, []
     if pending and pending.get("tipo") == "perguntar":
-        request = pending["pedido"]
-        context = pending.get("contexto", []) + [{"pergunta": pending["pergunta"], "resposta": heard}]
+        asked, question, earlier = pending.get("pedido"), pending.get("pergunta"), pending.get("contexto", [])
+        if isinstance(asked, str) and isinstance(question, str) and isinstance(earlier, list):
+            request = asked
+            context = earlier + [{"pergunta": question, "resposta": heard}]
+        # pergunta malformada (arquivo mexido): descarta e trata como pedido novo, sem erro
     state.clear_pending()
 
     plan, used = (None, "fast-path") if context else (fastpath.match(heard), "fast-path")
@@ -151,7 +245,7 @@ def handle_text(spoken):
             return
         log("tempo-ia", provedor=used, ms=int((time.monotonic() - started) * 1000))
     log("plano", ouvido=heard, provedor=used, plano=plan)
-    handle_plan(plan, request, heard, context)
+    handle_plan(plan, request, heard, context, origin)
 
 
 def listen():
@@ -177,6 +271,10 @@ def process_recording():
     """Chamado pelo gravador: transcreve o WAV e executa o pedido."""
     with _Lock() as acquired:
         if not acquired:
+            # Outro turno está em andamento (ou o lock está inutilizável): a fala não executa
+            # nada e não mexe no pending nem no estado dele. O áudio não fica no disco.
+            paths.WAV_FILE.unlink(missing_ok=True)
+            log("ocupado", origem="voz")
             return
         state.write(state.TRANSCRIBING, tr("transcribing"), "")
         try:
@@ -187,7 +285,7 @@ def process_recording():
         finally:
             paths.WAV_FILE.unlink(missing_ok=True)
         log("ouviu", texto=heard)
-        handle_text(heard)
+        handle_text(heard, "voz")
 
 
 def toggle():
@@ -200,16 +298,58 @@ def toggle():
 def text(spoken):
     with _Lock() as acquired:
         if acquired:
-            handle_text(spoken)
+            handle_text(spoken, "texto")
 
 
-def confirm():
-    pending = state.load_pending()
-    if not pending or pending.get("tipo") != "confirmar":
-        return
+def _refuse_confirmation(reason, heard, details=""):
+    """Plano pendente que não pode rodar: descarta, registra e avisa. Nada executa.
+    Devolve o código de saída (BLOCKED se o guard bloqueou, senão REFUSED)."""
     state.clear_pending()
-    log("confirmado", ouvido=pending.get("ouvido"))
-    execute(pending["plano"], pending.get("ouvido", ""))
+    log("recusou-confirmacao", ouvido=heard, motivo=reason)
+    state.write(state.ERROR, tr(f"confirm_{reason}", details=details), heard)
+    return BLOCKED if reason == "blocked" else REFUSED
+
+
+def confirm(proof=None):
+    """Executa o plano confirmado, depois de conferir o que foi mostrado.
+
+    Lê o pending por um único descritor (`state.read_pending`) e executa SEMPRE as
+    ações relidas e verificadas (hash, esquema, validade, guard), nunca uma
+    reconstrução. `proof` é o prefixo do hash de `omarvox pendente`: sem ele, plano
+    longo fica pendente (o usuário precisa abrir o detalhe).
+
+    Devolve o código de saída: OK, FAILED (a execução falhou), WAITING (plano longo sem
+    prova), BLOCKED (o guard bloqueia agora), REFUSED (expirado ou adulterado) ou
+    NOTHING (nada aguardando). Quem já tem o lock do pipeline chama esta função
+    direto; a CLI usa `confirm_locked`.
+    """
+    pending, status = state.read_pending()
+    if status == "ausente" or (status == "ok" and pending.get("tipo") != "confirmar"):
+        return NOTHING
+    if status != "ok":  # link simbólico, hardlink, dono/modo errado, ilegível
+        return _refuse_confirmation("tampered", "")
+    heard = pending.get("ouvido") if isinstance(pending.get("ouvido"), str) else ""
+    actions, problem = confirmacao.verify(pending)
+    if problem:
+        return _refuse_confirmation({"adulterado": "tampered", "expirado": "expired"}[problem], heard)
+    views = _views(actions, config.load()["barreira"])
+    blocked = [v for v in views if v["risco"] == guard.BLOCKED]
+    if blocked:
+        return _refuse_confirmation("blocked", heard, "; ".join(v["motivo"] for v in blocked))
+    if confirmacao.is_long(actions) and not confirmacao.proof_ok(pending, proof):
+        state.write(state.CONFIRM, tr("confirm_long", size=confirmacao.total_size(actions),
+                                      code=confirmacao.code_of(pending)), heard, views)  # continua pendente
+        return WAITING
+    state.clear_pending()
+    log("confirmado", ouvido=heard, sha256=pending["sha256"], origem=pending["origem"])
+    return execute({"resposta": pending["plano"].get("resposta") or "", "acoes": actions}, heard)
+
+
+def confirm_locked(proof=None):
+    """`omarvox confirmar` pela CLI: pega o lock do pipeline (um turno por vez) e confirma.
+    BUSY se outro turno (pedido, gravação, execução) está em andamento."""
+    with _Lock() as acquired:
+        return confirm(proof) if acquired else BUSY
 
 
 def _kill(pid_file, group):
