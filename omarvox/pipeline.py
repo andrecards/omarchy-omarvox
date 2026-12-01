@@ -11,7 +11,7 @@ import signal
 import subprocess
 import time
 
-from . import agent, audio, config, executor, fastpath, guard, modelos, paths, state
+from . import agent, audio, config, confirmacao, executor, fastpath, guard, modelos, paths, state
 from .i18n import t as tr
 from .text import strip_wake
 
@@ -48,11 +48,21 @@ class _Lock:
 
 
 def _views(actions, extra):
-    """Ações com descrição e risco para mostrar na ilha."""
+    """Ações com descrição e risco para mostrar na ilha.
+
+    Comando de shell leva também o texto EXATO (`comando`, só com invisíveis
+    escritos como \\u{hex}), o `tamanho` e `longo`: o que a IA escreveu em
+    `descricao` é só um rótulo e não prova o que vai rodar.
+    """
     views = []
+    long = confirmacao.is_long(actions)
     for action in actions:
         level, reason = guard.classify(action, extra)
-        views.append({"descricao": executor.describe(action), "risco": level, "motivo": reason})
+        view = {"descricao": executor.describe(action), "risco": level, "motivo": reason}
+        cmd = confirmacao.command_of(action)
+        if cmd is not None:
+            view.update(comando=confirmacao.visible(cmd), tamanho=len(cmd), longo=long)
+        views.append(view)
     return views
 
 
@@ -100,8 +110,9 @@ def handle_plan(plan, request, heard, context):
         state.write(state.DONE, plan.get("resposta") or tr("nothing_to_do"), heard)
         return
     if any(v["risco"] == guard.HIGH for v in views):
-        state.save_pending({"tipo": "confirmar", "plano": plan, "ouvido": heard})
-        log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"])
+        pending = confirmacao.new_pending(plan, heard)
+        state.save_pending(pending)
+        log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"], acoes_sha256=pending["acoes_sha256"])
         state.write(state.CONFIRM, plan.get("resposta") or tr("confirm_q"), heard, views)
         return
     execute(plan, heard)
@@ -203,13 +214,37 @@ def text(spoken):
             handle_text(spoken)
 
 
-def confirm():
+def _refuse_confirmation(reason, heard, details=""):
+    """Plano pendente que não pode rodar: descarta, registra e avisa. Nada executa."""
+    state.clear_pending()
+    log("recusou-confirmacao", ouvido=heard, motivo=reason)
+    state.write(state.ERROR, tr(f"confirm_{reason}", details=details), heard)
+
+
+def confirm(proof=None):
+    """Executa o plano confirmado, depois de conferir o que foi mostrado.
+
+    Roda SEMPRE as ações relidas e verificadas (hash, esquema, validade, guard),
+    nunca uma reconstrução. `proof` é o prefixo do hash de `omarvox pendente`:
+    sem ele, plano longo fica pendente (o usuário precisa abrir o detalhe).
+    """
     pending = state.load_pending()
     if not pending or pending.get("tipo") != "confirmar":
         return
+    heard = pending.get("ouvido", "") if isinstance(pending.get("ouvido", ""), str) else ""
+    actions, problem = confirmacao.verify(pending)
+    if problem:
+        return _refuse_confirmation({"adulterado": "tampered", "expirado": "expired"}[problem], heard)
+    views = _views(actions, config.load()["barreira"])
+    blocked = [v for v in views if v["risco"] == guard.BLOCKED]
+    if blocked:
+        return _refuse_confirmation("blocked", heard, "; ".join(v["motivo"] for v in blocked))
+    if confirmacao.is_long(actions) and not confirmacao.proof_ok(pending, proof):
+        state.write(state.CONFIRM, tr("confirm_long_hint"), heard, views)  # continua pendente
+        return
     state.clear_pending()
-    log("confirmado", ouvido=pending.get("ouvido"))
-    execute(pending["plano"], pending.get("ouvido", ""))
+    log("confirmado", ouvido=heard, acoes_sha256=pending["acoes_sha256"])
+    execute({"resposta": pending["plano"].get("resposta") or "", "acoes": actions}, heard)
 
 
 def _kill(pid_file, group):

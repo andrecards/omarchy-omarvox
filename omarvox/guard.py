@@ -1,8 +1,16 @@
 """Barreira de segurança: classifica cada ação antes de qualquer execução.
 
-Níveis: BAIXO executa direto, MEDIO avisa, ALTO pede confirmação e BLOQUEADO
-nunca roda. Um plano com qualquer ação bloqueada é recusado inteiro, porque as
-ações costumam depender umas das outras.
+Níveis: BAIXO executa direto, ALTO pede confirmação e BLOQUEADO nunca roda
+(MEDIO existe só como resultado interno de `classify_command`; veja abaixo).
+Um plano com qualquer ação bloqueada é recusado inteiro, porque as ações
+costumam depender umas das outras.
+
+AS REGEX NÃO SÃO UMA FRONTEIRA DE SEGURANÇA. Elas só recusam o que é óbvio
+(`sudo`, `rm -rf /`…) e dão um motivo legível ao pedido de confirmação. Quem
+protege é a regra de que TODO comando de shell (`comando`/`terminal`), casando
+ou não com alguma regex, precisa da confirmação do usuário, mostrada com o
+comando exato. Uma regex que não pega um comando (`bash -c`, `python3 -c`,
+`find -delete`…) nunca dispensa a confirmação.
 """
 
 import re
@@ -32,6 +40,7 @@ _BLOCK = [
     (rf"{_WRITE}[^;&|]*\s(?:/etc|/boot|/usr|/bin|/sbin|/lib|/lib64|/opt|/var|/root|/srv|/sys|/proc|/dev/(?:sd|nvme|mmc))\b", "g_system_dir"),
     (r">\s*/(?:etc|boot|usr|bin|sbin|lib|opt|var|root|sys|proc|dev/(?:sd|nvme|mmc))\b", "g_system_dir"),
     (r"\bomarchy-(?:system-factory-reset|reinstall)\w*", "g_reset"),
+    (r"\bomarvox(?:\.py)?\s+(?:--?\S+\s+)*(?:confirmar|confirm|texto|text)\b", "g_self_confirm"),
     (r"\bomarchy-shell\s+lock\b.*\bunlock\b", "g_lock"),
 ]
 
@@ -94,7 +103,9 @@ def _classify(action, extra=None):
             return LOW, "g_site"
         return BLOCKED, "g_bad_url"
     if kind in ("comando", "terminal"):
-        return classify_command(str(action.get("cmd", "")), extra)
+        level, reason = classify_command(str(action.get("cmd", "")), extra)
+        # Shell de formato livre: o que a regex não reconhece também pede confirmação.
+        return (HIGH, "g_free_shell") if level == MEDIUM else (level, reason)
     return BLOCKED, "g_unknown"
 
 

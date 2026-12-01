@@ -5,8 +5,8 @@
 Say **“Omarchy, open the calculator”** (or press **Super + F11** and speak) and
 Omarchy does it. It stops listening by itself when you stop talking. Simple commands run instantly on your machine; anything else
 goes to the AI provider you pick — Claude Code, Antigravity, OpenCode, Codex,
-Gemini, Oh My Pi, Pi or a local model — behind a safety guard that blocks root
-and asks before anything risky.
+Gemini, Oh My Pi, Pi or a local model. Every shell command the AI proposes waits
+for your confirmation, with its exact text on screen.
 
 The interface follows Omarchy's language (Setup › Region › Language): English
 by default, Brazilian Portuguese included, more languages are one JSON file each.
@@ -38,7 +38,8 @@ right-click / Talk now ─┘            │
                                  ▼
             AI provider (no tools, read-only) ─> JSON plan
                                  ▼
-            guard: safe → run · command → run + notify · risky → confirm · blocked → refuse
+            guard: app / site / fixed command → run · any shell command → you confirm the exact text
+                   · obviously dangerous → refuse
 ```
 
 - The AI **never executes anything**. It runs with tools disabled or read-only
@@ -53,10 +54,10 @@ right-click / Talk now ─┘            │
 - If the chosen provider fails, Omarvox falls back to the fastest provider that
   passed the last test. One that failed the test is skipped at once.
 - When the request is unclear the AI asks back; answer by voice, no wake word needed.
-- **Blocked**: `sudo`, `pkexec`, `su`, `pacman -S/-R`, `yay`, `mkfs`, `dd of=`,
-  `rm -rf /` or `~`, writing to `/etc` `/usr` `/boot`, system `systemctl`,
-  `curl | sh`, `~/.ssh`, `~/.gnupg`. **Confirm first**: `rm`, `mv`, `kill`,
-  shutdown, `git push`, overwriting files, installing packages.
+- **Refused outright**: `sudo`, `pkexec`, `su`, `pacman -S/-R`, `yay`, `mkfs`,
+  `dd of=`, `rm -rf /` or `~`, writing to `/etc` `/usr` `/boot`, system `systemctl`,
+  `curl | sh`, `~/.ssh`, `~/.gnupg`. **Everything else that is a shell command
+  asks you first** (see *Security and threat model*).
 - Wake word: audio stays in memory; only speech segments go to Hex, locally,
   and only ones starting with a wake name become requests. Nothing else is logged.
 
@@ -88,6 +89,16 @@ Everything is explicit and reversible with `./desinstalar.sh`:
 
 It does not touch any other config. Your settings live in `~/.config/omarvox/`.
 
+The marketplace does not run `instalar.sh`: installing from it only copies the
+plugin. The Hyprland shortcut, the two user services, the `~/.local/bin` link and
+the Hex setup above exist only if you run `./instalar.sh`; without them the plugin
+and the toast work, but there is no `Super + F11` and no wake word until you do
+those steps by hand (read the script, it is short). To undo any of them by hand:
+delete `~/.config/hypr/omarvox.lua` and the two lines in `hyprland.lua`;
+`systemctl --user disable --now omarvox-motor omarvox-escuta` and delete both unit
+files in `~/.config/systemd/user/`; remove `~/.local/bin/omarvox`. `./desinstalar.sh`
+does all of this at once.
+
 ## Uninstall
 
 ```bash
@@ -98,6 +109,51 @@ It does not touch any other config. Your settings live in `~/.config/omarvox/`.
 It stops and removes the two services, deletes `hypr/omarvox.lua` and the two lines it added to
 `hyprland.lua`, the `omarvox` link and the plugin. The "Omarvox" entry in Hex's vocabulary stays
 (remove it in the Hex app). Then run `omarchy-restart-shell`.
+
+## Security and threat model
+
+**Every shell command is confirmed by you, with its exact text.** Whatever the AI
+returns as a `comando` or `terminal` action waits for your *yes* (button, "yes" by
+voice, or `omarvox confirmar`) and the toast shows the literal command, not the
+AI's description of it. Only these run without asking: opening an installed app
+by name, opening an `http(s)` address, and Omarvox's own fixed commands (volume,
+brightness, lock, screenshot, close window).
+
+| What | What happens |
+|------|--------------|
+| app, `http(s)` site, fixed Omarvox command | runs |
+| any shell command (`comando`/`terminal`) | **waits for your confirmation**, always |
+| obviously dangerous (`sudo`, `rm -rf /`, `mkfs`, `curl \| sh`, `~/.ssh`, `omarvox confirmar`…) and your own `barreira.bloquear` rules | refused |
+
+- **The regex list is not a security boundary.** It is a seatbelt: it refuses the
+  obvious (`sudo`, `rm -rf ~`…) and gives a readable reason. A command it doesn't
+  recognise (`bash -c`, `python3 -c`, `find -delete`, `perl -e`…) is *not* assumed
+  safe: it asks for confirmation like everything else. The boundary is you reading
+  the command.
+- **What you confirm is what runs.** The pending plan is saved in
+  `$XDG_RUNTIME_DIR/omarvox/pending.json` (mode `0600`, folder `0700`, atomic write)
+  with the SHA-256 of the canonical JSON of the actions that were shown and the
+  creation time. `confirmar` re-reads the file and refuses, running nothing, if it
+  is a symlink or not yours or open to others, the hash doesn't match, the actions
+  no longer pass the AI plan schema, the guard now blocks them, or **120 seconds**
+  passed. It then runs the re-read, verified actions. The hash sits in the same
+  file as the plan, so it catches accidents, partial edits and a swap between
+  showing and running; someone who can already write inside your runtime folder
+  can rewrite both, but that someone is you.
+- **Long commands** (over 200 characters in total, or with a line break) don't fit
+  the toast: it shows the start and the size, the *Confirm* button is disabled and
+  "yes" by voice is refused. Run `omarvox pendente` (prints the full text and a
+  code), then `omarvox confirmar --hash <code>`.
+- A command Omarvox itself runs gets `OMARVOX_EXECUTANDO=1`, and `omarvox confirmar`
+  and `omarvox texto` refuse to run when it is set (the guard also blocks commands
+  that call them). Defense in depth only: a command can clear its environment, which
+  is one more reason the command had to be confirmed first.
+- A compromised or mistaken AI provider can still propose a harmful command, and
+  you can still confirm one you didn't read carefully. Omarvox reduces that to a
+  decision you take on purpose, in front of the exact text.
+- The prompt and your request go to the AI provider you chose. History
+  (`~/.local/state/omarvox/historico.jsonl`)
+  records plans and the SHA-256 of confirmed actions.
 
 ## Settings — `~/.config/omarvox/config.json`
 
@@ -114,11 +170,12 @@ Open it from the panel (󰒓) or with `omarvox config`. Every key has a default.
 | `microfone` | PipeWire source name (`wpctl status`); empty = default |
 | `tempo_limite_ia` | AI timeout in seconds |
 | `instrucoes_extras` | Your own rules for the AI, free text |
-| `barreira` | Extra regexes to `bloquear` (block) or `confirmar` (confirm) |
+| `barreira` | Extra regexes to `bloquear` (block) or `confirmar` (confirm); every shell command already asks, so `confirmar` only changes the stated reason |
 
 ## CLI
 
-`omarvox ouvir|parar|alternar` · `omarvox texto "<request>"` · `omarvox confirmar|cancelar` ·
+`omarvox ouvir|parar|alternar` · `omarvox texto "<request>"` · `omarvox confirmar [--hash <code>]|cancelar` ·
+`omarvox pendente` ·
 `omarvox provedor [name]` · `omarvox provedores [testar]` · `omarvox modelo <provider> [model]` ·
 `omarvox ocultar <provider>` · `omarvox nome [name]` · `omarvox voz [liga|desliga|alterna]` ·
 `omarvox consumo [zerar]` · `omarvox config` · `omarvox status`

@@ -236,11 +236,13 @@ class GuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.level(cmd), guard.HIGH)
 
-    def test_medium(self):
+    def test_free_shell_commands_are_never_medium(self):
+        """Antes: o que nenhuma regex pegava era MEDIO e rodava depois de um aviso."""
         for cmd in ["ls ~/Downloads", "omarchy-theme-set tokyo-night", "cat /etc/os-release",
                     "systemctl --user status pipewire", "date 2>/dev/null", "ls >/dev/null"]:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(self.level(cmd), guard.MEDIUM)
+            for kind in ("comando", "terminal"):
+                with self.subTest(cmd=cmd, kind=kind):
+                    self.assertEqual(guard.classify({"tipo": kind, "cmd": cmd})[0], guard.HIGH)
 
     def test_low_and_urls(self):
         self.assertEqual(guard.classify({"tipo": "abrir_app", "app": "brave"})[0], guard.LOW)

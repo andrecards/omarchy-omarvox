@@ -50,10 +50,32 @@ Item {
     omarvox.run(["fechar"])
   }
 
+  // Comando de shell a confirmar: o texto exato vem do Python em `comando` (só com
+  // invisíveis escritos como \u{..}). O que a IA escreveu em `descricao` é só um rótulo.
+  readonly property bool hasLongCommand: {
+    for (var i = 0; i < omarvox.actions.length; i++)
+      if (omarvox.actions[i] && omarvox.actions[i].longo === true) return true
+    return false
+  }
+
+  function actionLine(a) {
+    if (!a || typeof a.comando !== "string") return String(a && a.descricao || "")
+    if (a.longo !== true) return a.comando
+    // Longo: só o início e o tamanho; o texto inteiro está em `omarvox pendente`.
+    return a.comando.slice(0, 200) + "… " + strings.t("confirm.chars").arg(a.tamanho || a.comando.length)
+  }
+
+  function compactConfirm() {
+    if (root.hasLongCommand) return strings.t("compact.confirm.long")
+    var lines = []
+    for (var i = 0; i < omarvox.actions.length; i++) lines.push(root.actionLine(omarvox.actions[i]))
+    return strings.t("compact.confirm").arg(lines.join("\n"))
+  }
+
   function compactText() {
     switch (root.phase) {
     case "transcrevendo": return strings.t("phase.transcrevendo") + "…"
-    case "confirmar": return strings.t("compact.confirm").arg(root.firstLine)
+    case "confirmar": return omarvox.actions.length > 0 ? root.compactConfirm() : strings.t("compact.confirm").arg(root.firstLine)
     case "ouvindo":
     case "pensando":
     case "executando":
@@ -211,8 +233,8 @@ Item {
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
-          wrapMode: Text.Wrap
-          maximumLineCount: 4
+          wrapMode: root.phase === "confirmar" ? Text.WrapAnywhere : Text.Wrap
+          maximumLineCount: root.phase === "confirmar" ? 10 : 4
           elide: Text.ElideRight
           width: card.width - card.borderLeft - card.borderRight - 2 * card.padX - icon.implicitWidth - compactRow.spacing
         }
@@ -268,13 +290,14 @@ Item {
             required property var modelData
             width: parent ? parent.width : 0
             textFormat: Text.PlainText
-            text: "• " + String(modelData.descricao || "").slice(0, 200)
-              + "  [" + strings.t("risk." + String(modelData.risco || "medio")) + "]"
+            // Comando: o texto exato, sem cortar (só o "longo" mostra início + tamanho).
+            text: (typeof modelData.comando === "string" ? "$ " : "• ") + root.actionLine(modelData)
+              + "  [" + strings.t("risk." + String(modelData.risco || "alto")) + "]"
             color: root.riskColor(String(modelData.risco || ""))
             font.family: Style.font.family
             font.pixelSize: Style.font.body
-            wrapMode: Text.Wrap
-            maximumLineCount: 3
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: root.phase === "confirmar" ? 40 : 3
             elide: Text.ElideRight
           }
         }
@@ -286,9 +309,20 @@ Item {
 
           Button {
             visible: root.phase === "confirmar"
+            enabled: !root.hasLongCommand  // comando longo: leia `omarvox pendente` e confirme no terminal
             bordered: true
             text: strings.t("action.confirm")
             onClicked: omarvox.run(["confirmar"])
+          }
+          Text {
+            visible: root.phase === "confirmar" && root.hasLongCommand
+            width: parent.width
+            textFormat: Text.PlainText
+            text: strings.t("confirm.long")
+            color: Commons.Color.warning
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
           }
           Button {
             visible: root.phase === "perguntar"

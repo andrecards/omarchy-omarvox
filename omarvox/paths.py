@@ -22,4 +22,9 @@ LOG_FILE = STATE_DIR / "historico.jsonl"
 
 def ensure_dirs():
     RUNTIME.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:  # pasta que já existia com modo aberto: aperta (state.json e pending.json moram aqui)
+        if RUNTIME.stat().st_uid == os.getuid() and RUNTIME.stat().st_mode & 0o077:
+            RUNTIME.chmod(0o700)
+    except OSError:
+        pass
     STATE_DIR.mkdir(parents=True, exist_ok=True)

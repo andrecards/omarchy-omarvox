@@ -6,8 +6,8 @@ Diga **“Omarchy, abra a calculadora”** (ou aperte **Super + F11** e fale) e 
 Omarchy faz. Ele para de ouvir sozinho quando você para de falar. Comandos
 simples rodam na hora, no seu computador; o resto vai para a IA que você
 escolher (Claude Code, Antigravity, OpenCode, Codex, Gemini, Oh My Pi, Pi ou
-modelo local), atrás de uma barreira que bloqueia root e pede confirmação antes
-do que for arriscado.
+modelo local). Todo comando de shell que a IA propõe espera a sua confirmação, com o
+texto exato na tela.
 
 A interface segue o idioma do Omarchy (Setup › Region › Language): inglês por
 padrão, com português do Brasil incluído. Cada idioma novo é um arquivo JSON.
@@ -54,7 +54,8 @@ botão direito / Falar ──┘            │
                                  ▼
             provedor de IA (sem ferramentas, somente leitura) ─> plano em JSON
                                  ▼
-            barreira: seguro → executa · comando → executa e avisa · arriscado → confirma · bloqueado → recusa
+            barreira: app / site / comando fixo → executa · qualquer comando de shell → você confirma o texto exato
+                      · obviamente perigoso → recusa
 ```
 
 - A IA **não executa nada**. Roda sem ferramentas ou somente leitura
@@ -70,14 +71,49 @@ botão direito / Falar ──┘            │
   localmente, e só os que começam com um nome de chamada viram pedido. Nada
   mais é gravado em log.
 
-## Segurança
+## Segurança e modelo de ameaça
 
-| Nível | O que acontece | Exemplos |
-|-------|----------------|----------|
-| seguro | executa | abrir app, site http(s), comandos fixos do Omarvox |
-| comando | executa e avisa | `ls`, `omarchy-theme-set` |
-| pede confirmação | espera “sim” ou o clique | `rm`, `mv`, `kill`, desligar, `git push`, sobrescrever arquivo, instalar pacote |
-| bloqueado | nunca roda | `sudo`, `pkexec`, `su`, `pacman -S/-R`, `yay`, `mkfs`, `dd of=`, `rm -rf /` ou `~`, escrever em `/etc` `/usr` `/boot`, `systemctl` do sistema, `curl \| sh`, `~/.ssh`, `~/.gnupg` e as suas regras |
+**Todo comando de shell é confirmado por você, com o texto exato.** O que a IA
+devolver como ação `comando` ou `terminal` espera o seu *sim* (botão, “sim” por
+voz ou `omarvox confirmar`), e o aviso mostra o comando literal, não a descrição
+que a IA deu para ele. Só isto roda sem perguntar: abrir um aplicativo instalado
+pelo nome, abrir um endereço `http(s)` e os comandos fixos do próprio Omarvox
+(volume, brilho, travar, print, fechar janela).
+
+| O quê | O que acontece |
+|-------|----------------|
+| app, site `http(s)`, comando fixo do Omarvox | executa |
+| qualquer comando de shell (`comando`/`terminal`) | **espera a sua confirmação**, sempre |
+| obviamente perigoso (`sudo`, `rm -rf /`, `mkfs`, `curl \| sh`, `~/.ssh`, `omarvox confirmar`…) e as suas regras em `barreira.bloquear` | recusado |
+
+- **A lista de regex não é uma fronteira de segurança.** Ela é um cinto: recusa o
+  óbvio (`sudo`, `rm -rf ~`…) e dá um motivo legível. Um comando que ela não
+  reconhece (`bash -c`, `python3 -c`, `find -delete`, `perl -e`…) *não* é tido como
+  seguro: pede confirmação como todos os outros. A fronteira é você ler o comando.
+- **O que você confirma é o que roda.** O plano pendente fica em
+  `$XDG_RUNTIME_DIR/omarvox/pending.json` (modo `0600`, pasta `0700`, escrita
+  atômica) com o SHA-256 do JSON canônico das ações que foram mostradas e a hora de
+  criação. O `confirmar` relê o arquivo e recusa, sem executar nada, se ele for
+  link simbólico, de outro dono ou aberto a outros, se o hash não bater, se as ações
+  não passarem mais pelo esquema de plano da IA, se o guard as bloquear agora, ou se
+  passaram **120 segundos**. Só então roda as ações relidas e verificadas. O hash
+  fica no mesmo arquivo do plano, então pega acidente, edição parcial e troca entre
+  mostrar e executar; quem já escreve dentro da sua pasta de runtime consegue
+  reescrever os dois, mas essa pessoa é você.
+- **Comandos longos** (mais de 200 caracteres no total, ou com quebra de linha) não
+  cabem no aviso: ele mostra o início e o tamanho, o botão *Confirmar* fica
+  desabilitado e o “sim” por voz é recusado. Rode `omarvox pendente` (imprime o
+  texto inteiro e um código) e depois `omarvox confirmar --hash <código>`.
+- Um comando que o próprio Omarvox roda recebe `OMARVOX_EXECUTANDO=1`, e
+  `omarvox confirmar` e `omarvox texto` se recusam quando ela existe (o guard também
+  bloqueia comandos que os chamam). É só defesa em profundidade: um comando pode
+  limpar o ambiente, e por isso ele precisou ser confirmado antes.
+- Um provedor de IA errado ou comprometido ainda pode propor um comando danoso, e
+  você ainda pode confirmar um que não leu direito. O Omarvox reduz isso a uma
+  decisão tomada de propósito, diante do texto exato.
+- O pedido vai para o provedor de IA que você escolheu. O histórico
+  (`~/.local/state/omarvox/historico.jsonl`) guarda os planos e o SHA-256 das ações
+  confirmadas.
 
 ## Velocidade
 
@@ -119,6 +155,16 @@ Tudo é explícito e se desfaz com `./desinstalar.sh`:
 
 Nenhuma outra configuração é tocada. Suas opções ficam em `~/.config/omarvox/`.
 
+O marketplace não roda o `instalar.sh`: instalar por ele só copia o plugin. O
+atalho do Hyprland, os dois serviços de usuário, o link em `~/.local/bin` e a
+configuração do Hex acima só existem se você rodar o `./instalar.sh`; sem eles o
+plugin e o aviso funcionam, mas não há `Super + F11` nem nome de chamada até você
+fazer esses passos à mão (leia o script, ele é curto). Para desfazer qualquer um à
+mão: apague `~/.config/hypr/omarvox.lua` e as duas linhas do `hyprland.lua`;
+`systemctl --user disable --now omarvox-motor omarvox-escuta` e apague os dois
+arquivos de unidade em `~/.config/systemd/user/`; remova `~/.local/bin/omarvox`.
+O `./desinstalar.sh` faz tudo isso de uma vez.
+
 ## Desinstalar
 
 ```bash
@@ -145,14 +191,15 @@ Abra pelo painel (󰒓) ou com `omarvox config`. Toda chave tem padrão.
 | `microfone` | Nome da fonte no PipeWire (`wpctl status`); vazio = padrão |
 | `tempo_limite_ia` | Tempo máximo da IA, em segundos |
 | `instrucoes_extras` | Suas regras para a IA, texto livre |
-| `barreira` | Regex extras para `bloquear` ou `confirmar` |
+| `barreira` | Regex extras para `bloquear` ou `confirmar`; todo comando de shell já pede confirmação, então `confirmar` só muda o motivo mostrado |
 
 Arquivos: histórico em `~/.local/state/omarvox/historico.jsonl`, consumo em
 `~/.local/state/omarvox/consumo.json`.
 
 ## CLI
 
-`omarvox ouvir|parar|alternar` · `omarvox texto "<pedido>"` · `omarvox confirmar|cancelar` ·
+`omarvox ouvir|parar|alternar` · `omarvox texto "<pedido>"` · `omarvox confirmar [--hash <código>]|cancelar` ·
+`omarvox pendente` ·
 `omarvox provedor [nome]` · `omarvox provedores [testar]` · `omarvox modelo <provedor> [modelo]` ·
 `omarvox ocultar <provedor>` · `omarvox nome [nome]` · `omarvox voz [liga|desliga|alterna]` ·
 `omarvox consumo [zerar]` · `omarvox config` · `omarvox status`

@@ -26,7 +26,11 @@ ERROR = "erro"
 def _atomic_write(path, data):
     paths.ensure_dirs()
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    tmp.unlink(missing_ok=True)
+    # 0600 desde a criação (sem janela com a umask do usuário), e nunca por link.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, ensure_ascii=False))
     tmp.replace(path)
 
 
