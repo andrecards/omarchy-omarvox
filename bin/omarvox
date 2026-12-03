@@ -67,12 +67,25 @@ def main(argv):
         return 0
     if command in ("confirmar", "confirm"):
         proof = None
-        if args:
-            if len(args) != 2 or args[0] != "--hash":
+        from_overlay = False
+        i = 0
+        while i < len(args):
+            if args[i] == "--hash":
+                if proof is not None or i + 1 >= len(args):
+                    print("uso: omarvox confirmar [--hash <código de `omarvox pendente`>]", file=sys.stderr)
+                    return pipeline.USAGE
+                proof = args[i + 1]
+                i += 2
+            elif args[i] == "--overlay":
+                if from_overlay:
+                    print("uso: omarvox confirmar [--hash <código de `omarvox pendente`>]", file=sys.stderr)
+                    return pipeline.USAGE
+                from_overlay = True
+                i += 1
+            else:
                 print("uso: omarvox confirmar [--hash <código de `omarvox pendente`>]", file=sys.stderr)
                 return pipeline.USAGE
-            proof = args[1]
-        code = pipeline.confirm_locked(proof)
+        code = pipeline.confirm_locked(proof, from_overlay=from_overlay)
         if code:  # nunca em silêncio: o motivo vai para o stderr
             reason = {pipeline.NOTHING: tr("confirm_nothing"), pipeline.BUSY: tr("confirm_busy")}
             print(reason.get(code) or state.read().get("mensagem", ""), file=sys.stderr)

@@ -71,15 +71,23 @@ def providers_view():
     return view
 
 
-def write(fase, mensagem="", ouvido=None, acoes=None, seq=None, confirm_hash=None):
+def write(fase, mensagem="", ouvido=None, acoes=None, seq=None, confirm_hash=None,
+          confirm_overlay=False, confirm_longo=False, acoes_total=None, acoes_ocultas=0):
     previous = read()
     cfg = config.load()
+    actions = acoes or []
+    total = len(actions) if acoes_total is None else int(acoes_total)
+    overlay_ok = bool(confirm_overlay) and not bool(confirm_longo) and int(acoes_ocultas) == 0
     data = {
         "fase": fase,
         "mensagem": mensagem,
         "ouvido": previous.get("ouvido", "") if ouvido is None else ouvido,
-        "acoes": acoes or [],
-        "confirm_hash": confirm_hash or "",
+        "acoes": actions,
+        "acoes_total": total,
+        "acoes_ocultas": max(0, int(acoes_ocultas)),
+        "confirm_hash": (confirm_hash or "") if overlay_ok else "",
+        "confirm_overlay": overlay_ok,
+        "confirm_longo": bool(confirm_longo),
         "provedor": cfg["provedor"],
         "nomes": cfg["nomes"],
         "provedores": providers_view(),
@@ -97,7 +105,11 @@ def refresh():
     current = read()
     write(current.get("fase", IDLE), current.get("mensagem", ""),
           current.get("ouvido", ""), current.get("acoes", []), current.get("seq"),
-          confirm_hash=current.get("confirm_hash", ""))
+          confirm_hash=current.get("confirm_hash", ""),
+          confirm_overlay=bool(current.get("confirm_overlay", False)),
+          confirm_longo=bool(current.get("confirm_longo", False)),
+          acoes_total=current.get("acoes_total"),
+          acoes_ocultas=current.get("acoes_ocultas", 0))
 
 
 MAX_PENDING = 1 << 20

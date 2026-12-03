@@ -27,8 +27,17 @@ QtObject {
   readonly property string phase: typeof data.fase === "string" ? data.fase : "parado"
   readonly property string message: typeof data.mensagem === "string" ? data.mensagem.slice(0, 600) : ""
   readonly property string heard: typeof data.ouvido === "string" ? data.ouvido.slice(0, 300) : ""
-  readonly property var actions: Array.isArray(data.acoes) ? data.acoes.slice(0, 8) : []
-  readonly property string confirmHash: typeof data.confirm_hash === "string" ? data.confirm_hash : ""
+  readonly property var rawActions: Array.isArray(data.acoes) ? data.acoes : []
+  readonly property var actions: rawActions.slice(0, 8)
+  readonly property int actionsTotal: typeof data.acoes_total === "number"
+    ? Math.max(data.acoes_total, rawActions.length)
+    : rawActions.length
+  readonly property int hiddenActions: Math.max(0, actionsTotal - actions.length)
+  readonly property bool confirmLong: data.confirm_longo === true || hiddenActions > 0
+  readonly property bool confirmOverlayAllowed: data.confirm_overlay === true && !confirmLong && hiddenActions === 0
+  readonly property string confirmHash: confirmOverlayAllowed && typeof data.confirm_hash === "string"
+    ? data.confirm_hash
+    : ""
   readonly property string provider: typeof data.provedor === "string" ? data.provedor : ""
   readonly property var providers: Array.isArray(data.provedores)
     ? data.provedores.filter(function(p) { return p && typeof p === "object" && typeof p.id === "string" }).slice(0, 12)

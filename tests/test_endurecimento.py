@@ -1109,8 +1109,152 @@ class TrustedConfirmationHardeningTest(Base):
         qml_service = (ROOT / "Service.qml").read_text()
         qml_state = (ROOT / "OmarvoxState.qml").read_text()
         self.assertIn("confirmHash", qml_state)
-        self.assertIn('omarvox.run(["confirmar", "--hash", omarvox.confirmHash])', qml_service)
-        self.assertIn('omarvox.confirmHash !== ""', qml_service)
+        self.assertIn("confirmOverlayAllowed", qml_state)
+        self.assertIn("confirmLong", qml_state)
+        self.assertIn("hiddenActions", qml_state)
+        self.assertIn('omarvox.run(["confirmar", "--hash", omarvox.confirmHash, "--overlay"])', qml_service)
+        self.assertIn('omarvox.confirmOverlayAllowed && !root.hasLongCommand && omarvox.confirmHash !== ""', qml_service)
+
+
+# ---------------------------------------------------------------- 18) elegibilidade do botão sobre o plano completo
+class FullPlanOverlayEligibilityTest(Base):
+    def non_shell_actions(self, count):
+        return [{"tipo": "abrir_app", "app": f"app-{i}"} for i in range(count)]
+
+    def test_more_than_8_actions_with_non_shell_prefix_hides_shell_from_overlay_button(self):
+        hidden_shell = cmd("rm -rf ~/nao-mostrado")
+        actions = self.non_shell_actions(confirmacao.SHOW_ACTIONS) + [hidden_shell]
+        self.assertTrue(confirmacao.is_long(actions))
+        self.assertTrue(confirmacao.has_hidden_actions(actions))
+        self.assertEqual(confirmacao.hidden_actions_count(actions), 1)
+        self.assertFalse(confirmacao.overlay_allowed(actions))
+
+        self.ask(*actions)
+        st = state.read()
+        code = confirmacao.code_of(self.pending())
+        self.assertEqual(st["fase"], state.CONFIRM)
+        self.assertFalse(st["confirm_overlay"])
+        self.assertTrue(st["confirm_longo"])
+        self.assertEqual(st["acoes_total"], 9)
+        self.assertEqual(st["acoes_ocultas"], 1)
+        self.assertEqual(st["confirm_hash"], "")
+        self.assertIn("omarvox pendente", st["mensagem"])
+        self.assertIn(f"omarvox confirmar --hash {code}", st["mensagem"])
+        self.assertNotIn("\n", st["mensagem"])
+        # Até as 8 primeiras ações (não-shell) carregam longo=True do plano completo.
+        self.assertTrue(all(view["longo"] is True for view in st["acoes"]))
+
+        # Defesa em profundidade no backend: com MAX_ACTIONS=8 o schema recusa (>8),
+        # e mesmo se MAX_ACTIONS permitir >8 ações, o overlay continua bloqueado (WAITING).
+        with mock.patch.object(agent, "MAX_ACTIONS", 10):
+            self.assertEqual(pipeline.confirm(proof=code, from_overlay=True), pipeline.WAITING)
+            self.assertEqual(self.ran, [])
+            self.assertIsNotNone(state.load_pending())
+            self.assertIn("confirmacao-overlay-bloqueada", [e["evento"] for e in self.events()])
+            self.assertFalse(state.read()["confirm_overlay"])
+            self.assertEqual(state.read()["confirm_hash"], "")
+
+            # Voz "sim" tampouco vaza confirm_hash ou habilita overlay.
+            self.assertEqual(pipeline.handle_text("sim", origin="voz"), pipeline.WAITING)
+            self.assertFalse(state.read()["confirm_overlay"])
+            self.assertEqual(state.read()["confirm_hash"], "")
+            self.assertIn("omarvox pendente", state.read()["mensagem"])
+
+            # state.refresh preserva os flags de bloqueio do overlay.
+            state.refresh()
+            refreshed = state.read()
+            self.assertFalse(refreshed["confirm_overlay"])
+            self.assertTrue(refreshed["confirm_longo"])
+            self.assertEqual(refreshed["acoes_total"], 9)
+            self.assertEqual(refreshed["acoes_ocultas"], 1)
+            self.assertEqual(refreshed["confirm_hash"], "")
+
+            # Revisão completa em `omarvox pendente` exibe a 9ª ação shell, e confirmação no terminal funciona.
+            info = confirmacao.detail(*state.read_pending())
+            self.assertEqual(len(info["acoes"]), 9)
+            self.assertEqual(info["acoes"][8]["comando"], hidden_shell["cmd"])
+            self.assertEqual(pipeline.confirm(proof=code, from_overlay=False), pipeline.OK)
+            self.assertEqual(self.ran, actions)
+
+        # Sem expandir MAX_ACTIONS, um pending com 9 ações é recusado pelo esquema já na verificação.
+        self.ran.clear()
+        self.ask(*actions)
+        self.assertEqual(pipeline.confirm(proof=confirmacao.code_of(self.pending()), from_overlay=True),
+                         pipeline.REFUSED)
+        self.assertEqual(self.ran, [])
+
+    def test_exact_8_actions_with_short_shell_stays_eligible_for_overlay(self):
+        actions = self.non_shell_actions(confirmacao.SHOW_ACTIONS - 1) + [cmd("ls")]
+        self.assertFalse(confirmacao.is_long(actions))
+        self.assertFalse(confirmacao.has_hidden_actions(actions))
+        self.assertTrue(confirmacao.overlay_allowed(actions))
+
+        self.ask(*actions)
+        st = state.read()
+        code = confirmacao.code_of(self.pending())
+        self.assertTrue(st["confirm_overlay"])
+        self.assertFalse(st["confirm_longo"])
+        self.assertEqual(st["acoes_total"], 8)
+        self.assertEqual(st["acoes_ocultas"], 0)
+        self.assertEqual(st["confirm_hash"], code)
+
+        self.assertEqual(pipeline.confirm(proof=code, from_overlay=True), pipeline.OK)
+        self.assertEqual(self.ran, actions)
+
+    def test_long_single_command_blocks_overlay_confirmation_even_with_valid_hash(self):
+        action = cmd("echo " + "x" * (confirmacao.SHOW_LIMIT + 10))
+        self.ask(action)
+        code = confirmacao.code_of(self.pending())
+        st = state.read()
+        self.assertFalse(st["confirm_overlay"])
+        self.assertTrue(st["confirm_longo"])
+        self.assertEqual(st["confirm_hash"], "")
+
+        self.assertEqual(pipeline.confirm(proof=code, from_overlay=True), pipeline.WAITING)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(pipeline.confirm(proof=code, from_overlay=False), pipeline.OK)
+        self.assertEqual(self.ran, [action])
+
+    def test_cli_overlay_flag_blocks_non_eligible_plan_and_allows_terminal_confirm(self):
+        base = Path(tempfile.mkdtemp())
+        run_dir = base / "run"
+        folder = run_dir / "omarvox"
+        folder.mkdir(parents=True, mode=0o700)
+        run_dir.chmod(0o700)
+        env = {"PATH": os.environ["PATH"], "HOME": str(base), "XDG_RUNTIME_DIR": str(run_dir),
+               "XDG_STATE_HOME": str(base / "st"), "XDG_CONFIG_HOME": str(base / "cfg"),
+               "OMARVOX_LANGUAGE": "pt-BR"}
+
+        def save_pending(actions):
+            pending = confirmacao.new_pending({"resposta": "ok", "pergunta": None, "acoes": actions}, "pedido")
+            fd = os.open(folder / "pending.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                json.dump(pending, handle)
+            return pending["sha256"][:confirmacao.MIN_PROOF]
+
+        def cli(*args):
+            return subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "omarvox"), *args],
+                                  capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
+
+        # 1) Plano longo válido (<=8 ações, comando >200 chars): --overlay bloqueia (WAITING), terminal executa (OK)
+        code = save_pending([cmd("echo " + "x" * (confirmacao.SHOW_LIMIT + 10))])
+        self.assertEqual(cli("confirmar", "--overlay", "--overlay").returncode, pipeline.USAGE)
+        blocked = cli("confirmar", "--hash", code, "--overlay")
+        self.assertEqual(blocked.returncode, pipeline.WAITING)
+        self.assertIn("omarvox pendente", blocked.stderr)
+        self.assertTrue((folder / "pending.json").exists())
+        st = json.loads((folder / "state.json").read_text())
+        self.assertFalse(st["confirm_overlay"])
+        self.assertEqual(st["confirm_hash"], "")
+        self.assertEqual(cli("confirmar", "--hash", code).returncode, pipeline.OK)
+        self.assertFalse((folder / "pending.json").exists())
+
+        # 2) Plano com 9 ações (8 não-shell + 1 shell oculta): --overlay recusa e nada executa
+        actions = [{"tipo": "abrir_url", "url": f"https://example.com/{i}"} for i in range(8)] + [cmd("echo oculto")]
+        code9 = save_pending(actions)
+        refused = cli("confirmar", "--hash", code9, "--overlay")
+        self.assertEqual(refused.returncode, pipeline.REFUSED)
+        self.assertFalse((folder / "pending.json").exists())
 
 
 if __name__ == "__main__":

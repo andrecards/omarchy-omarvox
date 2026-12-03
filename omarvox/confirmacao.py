@@ -100,13 +100,28 @@ def preview(text):
     return {"inicio": visible(head), "tamanho": len(text), "linhas_ocultas": hidden}
 
 
+def hidden_actions_count(actions):
+    """Quantas ações do plano ficam de fora do limite exibido na ilha."""
+    return max(0, len(actions) - SHOW_ACTIONS)
+
+
+def has_hidden_actions(actions):
+    """True se alguma ação do plano ficar oculta fora do slice exibido na ilha."""
+    return hidden_actions_count(actions) > 0
+
+
 def is_long(actions):
     """Longo demais para o aviso mostrar inteiro (muitos caracteres, quebra de linha ou
     mais ações do que a ilha exibe): só se confirma depois de abrir `omarvox pendente`."""
     commands = [c for c in map(command_of, actions) if c is not None]
-    return (len(actions) > SHOW_ACTIONS
+    return (has_hidden_actions(actions)
             or sum(len(c) for c in commands) > SHOW_LIMIT
             or any("\n" in c for c in commands))
+
+
+def overlay_allowed(actions):
+    """True somente quando o plano inteiro cabe sem omissão nem truncamento na ilha."""
+    return bool(actions) and not is_long(actions)
 
 
 def total_size(actions):

@@ -124,15 +124,39 @@ def _views(actions, extra):
     long = confirmacao.is_long(actions)
     for action in actions:
         level, reason = guard.classify(action, extra)
-        view = {"descricao": executor.describe(action), "risco": level, "motivo": reason}
+        view = {"descricao": executor.describe(action), "risco": level, "motivo": reason, "longo": long}
         cmd = confirmacao.command_of(action)
         if cmd is not None:
-            view.update(comando=confirmacao.visible(cmd), longo=long, nao_ascii=any(ord(c) > 127 for c in cmd),
+            view.update(comando=confirmacao.visible(cmd), nao_ascii=any(ord(c) > 127 for c in cmd),
                         **confirmacao.preview(cmd))
         elif action.get("tipo") == "abrir_url":
             view["host"] = confirmacao.host_of(action.get("url"))
         views.append(view)
     return views
+
+
+def _confirm_message(actions, code, fallback=None):
+    if confirmacao.has_hidden_actions(actions):
+        return tr("confirm_many", count=len(actions), shown=confirmacao.SHOW_ACTIONS, code=code)
+    if confirmacao.is_long(actions):
+        return tr("confirm_long", size=confirmacao.total_size(actions), code=code)
+    return fallback or tr("confirm_q")
+
+
+def _write_confirm(pending, actions, views, heard, message=None):
+    code = confirmacao.code_of(pending)
+    is_long = confirmacao.is_long(actions)
+    overlay_ok = confirmacao.overlay_allowed(actions)
+    hidden = confirmacao.hidden_actions_count(actions)
+    msg = message if (message is not None and overlay_ok) else _confirm_message(actions, code, message)
+    state.write(
+        state.CONFIRM, msg, heard, views,
+        confirm_hash=code if overlay_ok else "",
+        confirm_overlay=overlay_ok,
+        confirm_longo=is_long,
+        acoes_total=len(actions),
+        acoes_ocultas=hidden,
+    )
 
 
 def execute(plan, heard):
@@ -181,13 +205,8 @@ def handle_plan(plan, request, heard, context, origin="voz"):
     if any(v["risco"] == guard.HIGH for v in views):
         pending = confirmacao.new_pending(plan, heard, origin)
         state.save_pending(pending)
-        code = confirmacao.code_of(pending)
         log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"], sha256=pending["sha256"], origem=origin)
-        if confirmacao.is_long(plan["acoes"]):  # o código aparece na própria ilha
-            message = tr("confirm_long", size=confirmacao.total_size(plan["acoes"]), code=code)
-        else:
-            message = plan.get("resposta") or tr("confirm_q")
-        state.write(state.CONFIRM, message, heard, views, confirm_hash=code)
+        _write_confirm(pending, plan["acoes"], views, heard, plan.get("resposta") or tr("confirm_q"))
         return
     execute(plan, heard)
 
@@ -218,8 +237,8 @@ def handle_text(spoken, origin="voz"):
             code = confirmacao.code_of(pending)
             views = _views(actions, config.load()["barreira"])
             log("confirmacao-voz-bloqueada", ouvido=heard, sha256=pending["sha256"], origem=origin)
-            state.write(state.CONFIRM, tr("confirm_trusted_required", code=code),
-                        pending.get("ouvido") or heard, views, confirm_hash=code)
+            _write_confirm(pending, actions, views, pending.get("ouvido") or heard,
+                           tr("confirm_trusted_required", code=code))
             return WAITING
         if answer is False:
             return cancel()
@@ -320,18 +339,20 @@ def _refuse_confirmation(reason, heard, details=""):
     return BLOCKED if reason == "blocked" else REFUSED
 
 
-def confirm(proof=None):
+def confirm(proof=None, from_overlay=False):
     """Executa o plano confirmado, depois de conferir o que foi mostrado.
 
     Lê o pending por um único descritor (`state.read_pending`) e executa SEMPRE as
     ações relidas e verificadas (hash, esquema, validade, guard), nunca uma
     reconstrução. `proof` é o prefixo do hash do plano exibido na ilha ou em
     `omarvox pendente` e é obrigatório para TODA confirmação (curta ou longa).
+    Quando `from_overlay=True`, só autoriza planos inteiramente visíveis na ilha.
 
     Devolve o código de saída: OK, FAILED (a execução falhou), WAITING (faltou
-    `proof`), BLOCKED (o guard bloqueia agora), REFUSED (expirado, adulterado ou
-    hash não confere) ou NOTHING (nada aguardando). Quem já tem o lock do pipeline
-    chama esta função direto; a CLI usa `confirm_locked`.
+    `proof` ou o plano exige revisão completa no terminal), BLOCKED (o guard
+    bloqueia agora), REFUSED (expirado, adulterado ou hash não confere) ou
+    NOTHING (nada aguardando). Quem já tem o lock do pipeline chama esta função
+    direto; a CLI usa `confirm_locked`.
     """
     pending, status = state.read_pending()
     if status == "ausente" or (status == "ok" and pending.get("tipo") != "confirmar"):
@@ -346,13 +367,14 @@ def confirm(proof=None):
     blocked = [v for v in views if v["risco"] == guard.BLOCKED]
     if blocked:
         return _refuse_confirmation("blocked", heard, "; ".join(v["motivo"] for v in blocked))
+    if from_overlay and not confirmacao.overlay_allowed(actions):
+        log("confirmacao-overlay-bloqueada", ouvido=heard, sha256=pending["sha256"])
+        _write_confirm(pending, actions, views, heard)
+        return WAITING
     code = confirmacao.code_of(pending)
     cleaned_proof = str(proof or "").strip()
     if len(cleaned_proof) < confirmacao.MIN_PROOF:
-        msg = (tr("confirm_long", size=confirmacao.total_size(actions), code=code)
-               if confirmacao.is_long(actions)
-               else tr("confirm_need_hash", code=code))
-        state.write(state.CONFIRM, msg, heard, views, confirm_hash=code)  # continua pendente
+        _write_confirm(pending, actions, views, heard, tr("confirm_need_hash", code=code))  # continua pendente
         return WAITING
     if not confirmacao.proof_ok(pending, cleaned_proof):
         return _refuse_confirmation("mismatch", heard)
@@ -361,11 +383,11 @@ def confirm(proof=None):
     return execute({"resposta": pending["plano"].get("resposta") or "", "acoes": actions}, heard)
 
 
-def confirm_locked(proof=None):
+def confirm_locked(proof=None, from_overlay=False):
     """`omarvox confirmar` pela CLI: pega o lock do pipeline (um turno por vez) e confirma.
     BUSY se outro turno (pedido, gravação, execução) está em andamento."""
     with _Lock() as acquired:
-        return confirm(proof) if acquired else BUSY
+        return confirm(proof, from_overlay=from_overlay) if acquired else BUSY
 
 
 def _kill(pid_file, group):
