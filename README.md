@@ -113,11 +113,13 @@ It stops and removes the two services, deletes `hypr/omarvox.lua` and the two li
 ## Security and threat model
 
 **Every shell command is confirmed by you, with its exact text.** Whatever the AI
-returns as a `comando` or `terminal` action waits for your *yes* (button, "yes" by
-voice, or `omarvox confirmar`) and the toast shows the literal command, not the
-AI's description of it. Only these run without asking: opening an installed app
-by name, opening an `http(s)` address, and Omarvox's own fixed commands (volume,
-brightness, lock, screenshot, close window).
+returns as a `comando` or `terminal` action waits for an explicit trusted
+confirmation — clicking *Confirm* on screen (which sends `omarvox confirmar --hash <code>`
+for the exact displayed plan) or running `omarvox confirmar --hash <code>` in a
+terminal — and the toast shows the literal command, not the AI's description of
+it. Voice input never authorizes shell execution. Only these run without asking:
+opening an installed app by name, opening an `http(s)` address, and Omarvox's own
+fixed commands (volume, brightness, lock, screenshot, close window).
 
 | What | What happens |
 |------|--------------|
@@ -144,12 +146,15 @@ brightness, lock, screenshot, close window).
   The hash sits in the same file as the plan, so it catches accidents, partial edits and
   a swap between showing and running; someone who can already write inside your runtime
   folder can rewrite both, but that someone is you.
-- **Only a whole-phrase "yes" confirms.** "yes", "sim", "ok", "yes, go ahead", "pode"
-  confirm; "sim, mas primeiro apague tudo" and "não sei" do not. Any other phrase is a
-  new topic: **it discards the plan that was waiting** and is handled as a new request.
-- **Long commands** (over 200 characters in total, or with a line break) don't fit the
-  toast: it shows the start (cut at a safe point), the size and how many lines are left
-  out, the *Confirm* button is disabled and "yes" by voice is refused. The toast message
+- **Voice cannot confirm shell execution.** Continuous microphone listening never
+  accepts wake-word-free replies during a confirmation, and even a whole-phrase "yes"
+  ("yes", "sim", "ok", "yes, go ahead", "pode") never runs the pending plan — it keeps
+  waiting for a click on *Confirm* or `omarvox confirmar --hash <code>`. Saying a
+  whole-phrase "no" cancels; any other phrase is a new topic: **it discards the plan
+  that was waiting** and is handled as a new request.
+- **Long commands** (over 200 characters in total, with a line break, or more than 8
+  actions) don't fit the toast: it shows the start (cut at a safe point), the size and
+  how many lines are left out, and the *Confirm* button is disabled. The toast message
   itself carries a 12-character code and what to type: `omarvox pendente` (prints the
   full text) and then `omarvox confirmar --hash <code>`. Characters that hide in text
   (control, bidi, zero-width, unusual spaces, combining marks) are shown as `\u{hex}`;
@@ -162,10 +167,10 @@ brightness, lock, screenshot, close window).
   | `0` | executed |
   | `1` | the execution failed |
   | `2` | invalid usage |
-  | `3` | still waiting: long command, the `--hash` code is missing or wrong |
+  | `3` | still waiting: missing or short `--hash` code |
   | `4` | blocked by the guard now |
   | `5` | busy: another request is running |
-  | `6` | refused: expired (over 2 minutes) or tampered |
+  | `6` | refused: expired (over 2 minutes), tampered, or `--hash` mismatch |
   | `7` | nothing is waiting for confirmation |
 
 - **One turn at a time.** Voice, `omarvox texto` and `omarvox confirmar` all take the

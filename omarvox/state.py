@@ -71,7 +71,7 @@ def providers_view():
     return view
 
 
-def write(fase,mensagem="", ouvido=None, acoes=None, seq=None):
+def write(fase, mensagem="", ouvido=None, acoes=None, seq=None, confirm_hash=None):
     previous = read()
     cfg = config.load()
     data = {
@@ -79,6 +79,7 @@ def write(fase,mensagem="", ouvido=None, acoes=None, seq=None):
         "mensagem": mensagem,
         "ouvido": previous.get("ouvido", "") if ouvido is None else ouvido,
         "acoes": acoes or [],
+        "confirm_hash": confirm_hash or "",
         "provedor": cfg["provedor"],
         "nomes": cfg["nomes"],
         "provedores": providers_view(),
@@ -95,7 +96,8 @@ def refresh():
     """Reescreve o estado atual (mesmo seq) para o QML ver provedor e escuta novos."""
     current = read()
     write(current.get("fase", IDLE), current.get("mensagem", ""),
-          current.get("ouvido", ""), current.get("acoes", []), current.get("seq"))
+          current.get("ouvido", ""), current.get("acoes", []), current.get("seq"),
+          confirm_hash=current.get("confirm_hash", ""))
 
 
 MAX_PENDING = 1 << 20

@@ -321,10 +321,10 @@ Item {
 
           Button {
             visible: root.phase === "confirmar"
-            enabled: !root.hasLongCommand  // longo: o código e o comando a digitar estão na mensagem acima
+            enabled: !root.hasLongCommand && omarvox.confirmHash !== ""  // longo: o código e o comando a digitar estão na mensagem acima
             bordered: true
             text: strings.t("action.confirm")
-            onClicked: omarvox.run(["confirmar"])
+            onClicked: omarvox.run(["confirmar", "--hash", omarvox.confirmHash])
           }
           Button {
             visible: root.phase === "perguntar"

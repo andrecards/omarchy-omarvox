@@ -7,7 +7,8 @@ trechos vão para o Hex (local). Um trecho só vira pedido se começar com
 
 - "Omarvox, abra o terminal" numa frase só: executa direto.
 - "Omarvox" sozinho: mostra "Pode falar…" e o próximo trecho é o pedido.
-- Com uma pergunta ou confirmação na tela, a resposta não precisa de "Omarvox".
+- Com uma pergunta na tela, a resposta não precisa de "Omarvox".
+- Confirmação de comando exige clique na tela ou `omarvox confirmar --hash`, nunca só voz.
 """
 
 import array
@@ -130,7 +131,7 @@ class Listener:
 
     def waiting_answer(self):
         current = state.read()
-        if current.get("fase") not in (state.ASK, state.CONFIRM):
+        if current.get("fase") != state.ASK:
             return False
         return time.time() - current.get("seq", 0) / 1000 < ANSWER_WINDOW
 

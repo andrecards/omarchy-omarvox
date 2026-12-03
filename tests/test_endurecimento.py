@@ -142,7 +142,7 @@ class SafeReadTest(Base):
             return real_open(path, *args, **kwargs)
 
         with mock.patch.object(state.os, "open", side_effect=counting):
-            self.assertEqual(pipeline.confirm(), pipeline.OK)
+            self.assertEqual(pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF]), pipeline.OK)
         self.assertEqual(len(opened), 1, "o pending foi aberto mais de uma vez por caminho")
         self.assertEqual(self.ran, [self.action])
 
@@ -236,7 +236,8 @@ class DigestCoverageTest(Base):
         self.edit(lambda d: d.update(tipo="perguntar"))
         self.assertIsNone(confirmacao.verify(self.pending())[0])
         self.assertEqual(pipeline.confirm(), pipeline.NOTHING)   # não é mais uma confirmação
-        pipeline.handle_text("sim")                               # pergunta malformada: descartada, sem KeyError
+        with mock.patch.object(agent, "plan_with_fallback", return_value=(self.plan(), "falso")):
+            pipeline.handle_text("sim")                           # pergunta malformada: descartada, sem KeyError
         self.assertEqual(self.ran, [])
         self.assertIsNone(state.load_pending())
 
@@ -275,7 +276,7 @@ class DigestCoverageTest(Base):
         with mock.patch.object(agent, "plan_with_fallback", return_value=(plan, "falso")):
             pipeline.handle_text("liste a pasta")   # fala (process_recording usa o padrão)
         self.assertEqual(self.pending()["origem"], "voz")
-        pipeline.confirm()
+        pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF])
         self.assertEqual(self.events()[-2]["origem"], "voz")
 
     def test_process_recording_marks_voice(self):
@@ -329,15 +330,16 @@ class CliCodesTest(unittest.TestCase):
         self.assertTrue((folder / "pending.json").exists())  # a pergunta continua esperando
 
     def test_ok_runs_and_exits_0(self):
-        self.save(cmd("echo omarvox-ok"))
-        result = self.cli("confirmar")
+        data = self.save(cmd("echo omarvox-ok"))
+        code = data["sha256"][:confirmacao.MIN_PROOF]
+        result = self.cli("confirmar", "--hash", code)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(self.state_phase(), "concluido")
-        self.assertEqual(self.cli("confirmar").returncode, pipeline.NOTHING)  # já foi: não roda duas vezes
+        self.assertEqual(self.cli("confirmar", "--hash", code).returncode, pipeline.NOTHING)  # já foi: não roda duas vezes
 
     def test_execution_failure_exits_1(self):
-        self.save(cmd("false"))
-        result = self.cli("confirmar")
+        data = self.save(cmd("false"))
+        result = self.cli("confirmar", "--hash", data["sha256"][:confirmacao.MIN_PROOF])
         self.assertEqual(result.returncode, pipeline.FAILED)
         self.assertEqual(self.state_phase(), "erro")
 
@@ -417,11 +419,11 @@ class YesNoTest(Base):
 
     def test_plain_yes_and_no_still_work(self):
         self.ask(cmd("ls"))
-        pipeline.handle_text("Sim.")
-        self.assertEqual(len(self.ran), 1)
-        self.ask(cmd("date"))
+        self.assertEqual(pipeline.handle_text("Sim."), pipeline.WAITING)
+        self.assertEqual(len(self.ran), 0)
+        self.assertEqual(state.read()["fase"], "confirmar")
         pipeline.handle_text("não")
-        self.assertEqual(len(self.ran), 1)
+        self.assertEqual(len(self.ran), 0)
         self.assertIsNone(state.load_pending())
 
     def test_other_topic_with_a_pending_question_still_answers_it(self):
@@ -696,7 +698,7 @@ class ProofAndDeadBranchTest(Base):
         self.ask({"tipo": "abrir_app", "app": "brave"})
         pipeline.notify.assert_not_called()
         self.ask(cmd("ls"))
-        pipeline.confirm()
+        pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF])
         pipeline.notify.assert_not_called()
 
 
@@ -745,8 +747,9 @@ class RepoGuardsTest(Base):
         self.assert_refused("tampered")
         self.ask(cmd("ls"))
         created = self.pending()["criado"]
+        code = self.pending()["sha256"][:confirmacao.MIN_PROOF]
         with mock.patch.object(confirmacao.time, "time", return_value=created - 2):  # ajuste fino de NTP
-            self.assertEqual(pipeline.confirm(), pipeline.OK)
+            self.assertEqual(pipeline.confirm(proof=code), pipeline.OK)
 
 
 # ---------------------------------------------------------------- 14) fala e texto: um turno por vez
@@ -797,24 +800,36 @@ class VoiceTextRaceTest(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "XDG_RUNTIME_DIR": str(run),
                "XDG_STATE_HOME": str(tmp / "st"), "XDG_CONFIG_HOME": str(tmp / "cfg"), "OMARVOX_LANGUAGE": "pt-BR"}
         script = RACE_LAUNCHER.format(root=str(ROOT), go=str(go), cli=str(ROOT / "bin" / "omarvox"))
+        code = pending["sha256"][:confirmacao.MIN_PROOF]
         procs = [subprocess.Popen([sys.executable, "-I", "-c", script, *args], env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                 for args in (("voz",), ("texto", "texto", "sim"), ("confirmar", "confirmar"))]
+                 for args in (("voz",), ("texto", "texto", "sim"),
+                              ("confirmar", "confirmar", "--hash", code),
+                              ("confirmar", "confirmar", "--hash", code))]
         time.sleep(0.6)  # todos já importaram e esperam o sinal
         go.touch()
         results = []
         for proc in procs:
             out, err = proc.communicate(timeout=60)
             results.append((proc.returncode, err))
-        return tmp, counter, results
+        return tmp, env, code, counter, results
 
-    def test_exactly_one_of_the_three_executes_and_none_crashes(self):
+    def test_at_most_one_executes_and_voice_never_does(self):
         for _ in range(self.ROUNDS):
-            tmp, counter, results = self.one_round()
-            self.assertEqual(counter.read_text().count("ran"), 1, results)  # nunca duas, nunca zero
-            for code, err in results:
+            tmp, env, code, counter, results = self.one_round()
+            for ret, err in results:
                 self.assertNotIn("Traceback", err)
-                self.assertIn(code, (0, pipeline.BUSY, pipeline.NOTHING), results)
+                self.assertIn(ret, (0, pipeline.WAITING, pipeline.BUSY, pipeline.NOTHING), results)
+            ran_count = counter.read_text().count("ran") if counter.exists() else 0
+            self.assertIn(ran_count, (0, 1), results)
+            if ran_count == 0:
+                # voz ou texto venceu o lock e recusou executar; confirmar --hash depois executa 1x
+                self.assertTrue((tmp / "run" / "omarvox" / "pending.json").exists())
+                res = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "omarvox"),
+                                      "confirmar", "--hash", code], env=env,
+                                     capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(counter.read_text().count("ran"), 1)
             self.assertFalse((tmp / "run" / "omarvox" / "pending.json").exists())
             self.assertFalse((tmp / "run" / "omarvox" / "pipeline.pid").exists())
             state_file = json.loads((tmp / "run" / "omarvox" / "state.json").read_text())
@@ -1009,7 +1024,7 @@ class LogNeverBreaksTheTurnTest(Base):
         self.ask(action)
         self.assertEqual(state.read()["fase"], "confirmar")      # o pedido de confirmação saiu
         self.assertIsNotNone(state.load_pending())
-        pipeline.handle_text("sim")
+        self.assertEqual(pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF]), pipeline.OK)
         self.assertEqual(self.ran, [action])                       # e a confirmação executou
         self.assertEqual(state.read()["fase"], "concluido")
         self.assertEqual(self.target.read_text(), "intacto")
@@ -1044,6 +1059,58 @@ class DocsRound2Test(unittest.TestCase):
         self.assertIn("um turno por vez", (ROOT / "README.pt-BR.md").read_text().lower())
         self.assertIn("discards the plan", (ROOT / "README.md").read_text())
         self.assertIn("descarta o plano", (ROOT / "README.pt-BR.md").read_text())
+
+
+# ---------------------------------------------------------------- 17) vínculo estrito por hash + bloqueio de confirmação por voz
+class TrustedConfirmationHardeningTest(Base):
+    def test_short_command_requires_exact_hash_proof(self):
+        self.ask(cmd("ls"))
+        code = state.read()["confirm_hash"]
+        self.assertEqual(len(code), confirmacao.MIN_PROOF)
+        self.assertEqual(pipeline.confirm(), pipeline.WAITING)
+        self.assertEqual(pipeline.confirm(proof=code[:6]), pipeline.WAITING)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(pipeline.confirm(proof=code), pipeline.OK)
+        self.assertEqual(len(self.ran), 1)
+
+    def test_mismatched_hash_refuses_and_runs_nothing(self):
+        self.ask(cmd("ls"))
+        wrong = "f" * confirmacao.MIN_PROOF
+        if wrong == state.read()["confirm_hash"]:
+            wrong = "0" * confirmacao.MIN_PROOF
+        self.assertEqual(pipeline.confirm(proof=wrong), pipeline.REFUSED)
+        self.assertEqual(self.ran, [])
+        self.assertIsNone(state.load_pending())
+
+    def test_voice_and_text_yes_cannot_confirm_shell(self):
+        self.ask(cmd("ls"))
+        for origin in ("voz", "texto"):
+            self.assertEqual(pipeline.handle_text("sim", origin=origin), pipeline.WAITING)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(state.read()["fase"], state.CONFIRM)
+        self.assertIsNotNone(state.load_pending())
+
+    def test_escuta_waiting_answer_only_accepts_ask_never_confirm(self):
+        from omarvox import escuta
+        listener = escuta.Listener()
+        now_ms = int(time.time() * 1000)
+        with mock.patch.object(escuta.state, "read", return_value={"fase": state.ASK, "seq": now_ms}):
+            self.assertTrue(listener.waiting_answer())
+        with mock.patch.object(escuta.state, "read", return_value={"fase": state.CONFIRM, "seq": now_ms}):
+            self.assertFalse(listener.waiting_answer())
+
+    def test_more_than_8_actions_is_treated_as_long(self):
+        actions = [cmd(f"echo {i}") for i in range(9)]
+        self.assertTrue(confirmacao.is_long(actions))
+        self.ask(*actions)
+        self.assertIn("omarvox pendente", state.read()["mensagem"])
+
+    def test_qml_binds_click_handler_to_confirm_hash(self):
+        qml_service = (ROOT / "Service.qml").read_text()
+        qml_state = (ROOT / "OmarvoxState.qml").read_text()
+        self.assertIn("confirmHash", qml_state)
+        self.assertIn('omarvox.run(["confirmar", "--hash", omarvox.confirmHash])', qml_service)
+        self.assertIn('omarvox.confirmHash !== ""', qml_service)
 
 
 if __name__ == "__main__":

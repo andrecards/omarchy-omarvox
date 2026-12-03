@@ -121,15 +121,21 @@ class Base(unittest.TestCase):
 
 
 class ConfirmFlowTest(Base):
-    def test_each_free_command_waits_and_runs_only_after_yes(self):
+    def test_each_free_command_waits_and_runs_only_after_trusted_hash_confirm(self):
         for text in FREE_COMMANDS:
             with self.subTest(cmd=text):
                 self.ran.clear()
                 action = cmd(text)
                 self.ask(action)
                 self.assertEqual(state.read()["fase"], "confirmar")
+                code = state.read()["confirm_hash"]
+                self.assertEqual(len(code), confirmacao.MIN_PROOF)
                 self.assertEqual(self.ran, [], "executou antes de confirmar")
-                pipeline.handle_text("sim")
+                # Voz/texto "sim" e confirmar sem hash não executam mais
+                self.assertEqual(pipeline.handle_text("sim"), pipeline.WAITING)
+                self.assertEqual(pipeline.confirm(), pipeline.WAITING)
+                self.assertEqual(self.ran, [])
+                self.assertEqual(pipeline.confirm(proof=code), pipeline.OK)
                 self.assertEqual(self.ran, [action])
                 self.assertEqual(state.read()["fase"], "concluido")
 
@@ -144,7 +150,7 @@ class ConfirmFlowTest(Base):
         app = {"tipo": "abrir_app", "app": "brave"}
         self.ask(app, cmd("ls"))
         self.assertEqual(self.ran, [])
-        pipeline.confirm()
+        pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF])
         self.assertEqual(self.ran, [app, cmd("ls")])
 
     def test_low_actions_still_run_without_confirmation(self):
@@ -289,12 +295,13 @@ class TamperTest(Base):
         data["sha256"] = confirmacao.digest(confirmacao._core(data))
 
     def test_untouched_plan_is_accepted(self):
-        pipeline.confirm()
+        pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF])
         self.assertEqual(len(self.ran), 1)
 
     def test_changed_command_with_old_hash_is_refused(self):
+        code = self.pending()["sha256"][:confirmacao.MIN_PROOF]
         self.edit(lambda d: d["plano"]["acoes"][0].update(cmd="rm -rf ~/Documents"))
-        pipeline.handle_text("sim")
+        pipeline.confirm(proof=code)
         self.assert_refused("tampered")
         self.assertIn("não bate", state.read()["mensagem"])
 
@@ -395,7 +402,7 @@ class TamperTest(Base):
         self.ask(action)
         stored = self.pending()["plano"]["acoes"][0]
         self.assertEqual(stored, action)
-        pipeline.confirm()
+        pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF])
         self.assertEqual(self.ran, [stored])
 
 
@@ -416,8 +423,9 @@ class ExpiryTest(Base):
 
     def test_plan_just_inside_the_window_runs(self):
         self.ask(cmd("ls"))
+        code = self.pending()["sha256"][:confirmacao.MIN_PROOF]
         with self.at(119):
-            pipeline.confirm()
+            pipeline.confirm(proof=code)
         self.assertEqual(len(self.ran), 1)
 
     def test_expired_long_plan_is_refused_even_with_the_right_proof(self):
@@ -441,7 +449,7 @@ class ExpiryTest(Base):
         with self.at(500):
             pipeline.confirm()
         self.ask(cmd("date"))
-        pipeline.confirm()
+        pipeline.confirm(proof=self.pending()["sha256"][:confirmacao.MIN_PROOF])
         self.assertEqual(self.ran, [cmd("date")])
 
 

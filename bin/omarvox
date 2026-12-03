@@ -5,9 +5,9 @@
   omarvox parar                     termina a gravação agora
   omarvox alternar                  ouvir ou parar, conforme o momento (atalho Super+F11)
   omarvox texto "<pedido>"          mesmo fluxo, a partir de texto digitado
-  omarvox confirmar | cancelar      decide o plano que aguarda confirmação (vale por 2 minutos)
+  omarvox cancelar                  cancela o pedido que aguarda confirmação (vale por 2 minutos)
   omarvox pendente                  mostra, inteiro e literal, o que aguarda confirmação (somente leitura)
-  omarvox confirmar --hash <código> confirma um plano longo, com o código que o aviso e `pendente` mostram
+  omarvox confirmar --hash <código> confirma o plano exibido, com o código mostrado na tela ou em `pendente`
   omarvox fechar                    some com o aviso depois de pronto/erro
   omarvox provedor [nome]           mostra ou troca o provedor de IA
   omarvox provedores [testar]       lista os provedores; "testar" testa todos e atualiza os modelos
@@ -22,7 +22,7 @@
   omarvox status                    estado atual em JSON
 
 Códigos de saída de `omarvox confirmar`:
-  0 executado · 1 a execução falhou · 2 uso inválido · 3 ainda aguarda (comando longo: falta --hash)
+  0 executado · 1 a execução falhou · 2 uso inválido · 3 ainda aguarda (falta --hash <código>)
   4 bloqueado pelo guard · 5 ocupado (outro pedido em andamento) · 6 recusado: expirado (2 min) ou adulterado
   7 nada aguardando confirmação
 """

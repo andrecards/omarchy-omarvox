@@ -181,12 +181,13 @@ def handle_plan(plan, request, heard, context, origin="voz"):
     if any(v["risco"] == guard.HIGH for v in views):
         pending = confirmacao.new_pending(plan, heard, origin)
         state.save_pending(pending)
+        code = confirmacao.code_of(pending)
         log("pediu-confirmacao", ouvido=heard, acoes=plan["acoes"], sha256=pending["sha256"], origem=origin)
         if confirmacao.is_long(plan["acoes"]):  # o código aparece na própria ilha
-            message = tr("confirm_long", size=confirmacao.total_size(plan["acoes"]), code=confirmacao.code_of(pending))
+            message = tr("confirm_long", size=confirmacao.total_size(plan["acoes"]), code=code)
         else:
             message = plan.get("resposta") or tr("confirm_q")
-        state.write(state.CONFIRM, message, heard, views)
+        state.write(state.CONFIRM, message, heard, views, confirm_hash=code)
         return
     execute(plan, heard)
 
@@ -208,9 +209,18 @@ def handle_text(spoken, origin="voz"):
     if pending and pending.get("tipo") == "confirmar":
         # Só a frase inteira "sim"/"não" decide. Qualquer outra (inclusive "sim, mas primeiro…"
         # e "não sei") é assunto novo: descarta o plano que esperava e trata como pedido novo.
+        # "sim" por voz/texto NÃO autoriza execução: exige interação confiável vinculada ao hash.
         answer = fastpath.yes_or_no(heard)
         if answer is True:
-            return confirm()
+            actions, problem = confirmacao.verify(pending)
+            if problem:
+                return _refuse_confirmation({"adulterado": "tampered", "expirado": "expired"}[problem], heard)
+            code = confirmacao.code_of(pending)
+            views = _views(actions, config.load()["barreira"])
+            log("confirmacao-voz-bloqueada", ouvido=heard, sha256=pending["sha256"], origem=origin)
+            state.write(state.CONFIRM, tr("confirm_trusted_required", code=code),
+                        pending.get("ouvido") or heard, views, confirm_hash=code)
+            return WAITING
         if answer is False:
             return cancel()
         state.clear_pending()
@@ -315,13 +325,13 @@ def confirm(proof=None):
 
     Lê o pending por um único descritor (`state.read_pending`) e executa SEMPRE as
     ações relidas e verificadas (hash, esquema, validade, guard), nunca uma
-    reconstrução. `proof` é o prefixo do hash de `omarvox pendente`: sem ele, plano
-    longo fica pendente (o usuário precisa abrir o detalhe).
+    reconstrução. `proof` é o prefixo do hash do plano exibido na ilha ou em
+    `omarvox pendente` e é obrigatório para TODA confirmação (curta ou longa).
 
-    Devolve o código de saída: OK, FAILED (a execução falhou), WAITING (plano longo sem
-    prova), BLOCKED (o guard bloqueia agora), REFUSED (expirado ou adulterado) ou
-    NOTHING (nada aguardando). Quem já tem o lock do pipeline chama esta função
-    direto; a CLI usa `confirm_locked`.
+    Devolve o código de saída: OK, FAILED (a execução falhou), WAITING (faltou
+    `proof`), BLOCKED (o guard bloqueia agora), REFUSED (expirado, adulterado ou
+    hash não confere) ou NOTHING (nada aguardando). Quem já tem o lock do pipeline
+    chama esta função direto; a CLI usa `confirm_locked`.
     """
     pending, status = state.read_pending()
     if status == "ausente" or (status == "ok" and pending.get("tipo") != "confirmar"):
@@ -336,10 +346,16 @@ def confirm(proof=None):
     blocked = [v for v in views if v["risco"] == guard.BLOCKED]
     if blocked:
         return _refuse_confirmation("blocked", heard, "; ".join(v["motivo"] for v in blocked))
-    if confirmacao.is_long(actions) and not confirmacao.proof_ok(pending, proof):
-        state.write(state.CONFIRM, tr("confirm_long", size=confirmacao.total_size(actions),
-                                      code=confirmacao.code_of(pending)), heard, views)  # continua pendente
+    code = confirmacao.code_of(pending)
+    cleaned_proof = str(proof or "").strip()
+    if len(cleaned_proof) < confirmacao.MIN_PROOF:
+        msg = (tr("confirm_long", size=confirmacao.total_size(actions), code=code)
+               if confirmacao.is_long(actions)
+               else tr("confirm_need_hash", code=code))
+        state.write(state.CONFIRM, msg, heard, views, confirm_hash=code)  # continua pendente
         return WAITING
+    if not confirmacao.proof_ok(pending, cleaned_proof):
+        return _refuse_confirmation("mismatch", heard)
     state.clear_pending()
     log("confirmado", ouvido=heard, sha256=pending["sha256"], origem=pending["origem"])
     return execute({"resposta": pending["plano"].get("resposta") or "", "acoes": actions}, heard)

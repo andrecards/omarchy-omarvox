@@ -74,11 +74,13 @@ botão direito / Falar ──┘            │
 ## Segurança e modelo de ameaça
 
 **Todo comando de shell é confirmado por você, com o texto exato.** O que a IA
-devolver como ação `comando` ou `terminal` espera o seu *sim* (botão, “sim” por
-voz ou `omarvox confirmar`), e o aviso mostra o comando literal, não a descrição
-que a IA deu para ele. Só isto roda sem perguntar: abrir um aplicativo instalado
-pelo nome, abrir um endereço `http(s)` e os comandos fixos do próprio Omarvox
-(volume, brilho, travar, print, fechar janela).
+devolver como ação `comando` ou `terminal` espera uma confirmação explícita e
+confiável — clicar em *Confirmar* na tela (que envia `omarvox confirmar --hash <código>`
+para o plano exato exibido) ou rodar `omarvox confirmar --hash <código>` no terminal —
+e o aviso mostra o comando literal, não a descrição que a IA deu para ele. A entrada
+por voz nunca autoriza execução de shell. Só isto roda sem perguntar: abrir um
+aplicativo instalado pelo nome, abrir um endereço `http(s)` e os comandos fixos do
+próprio Omarvox (volume, brilho, travar, print, fechar janela).
 
 | O quê | O que acontece |
 |-------|----------------|
@@ -104,13 +106,16 @@ pelo nome, abrir um endereço `http(s)` e os comandos fixos do próprio Omarvox
   fica no mesmo arquivo do plano, então pega acidente, edição parcial e troca entre
   mostrar e executar; quem já escreve dentro da sua pasta de runtime consegue
   reescrever os dois, mas essa pessoa é você.
-- **Só um “sim” de frase inteira confirma.** “sim”, “ok”, “pode”, “sim, pode”,
-  “yes, go ahead” confirmam; “sim, mas primeiro apague tudo” e “não sei” não. Qualquer
+- **Voz não confirma execução de shell.** A escuta contínua do microfone nunca
+  aceita resposta sem palavra de ativação durante uma confirmação, e mesmo um “sim” de
+  frase inteira (“sim”, “ok”, “pode”, “sim, pode”, “yes, go ahead”) nunca executa o
+  plano pendente — ele continua aguardando o clique em *Confirmar* ou
+  `omarvox confirmar --hash <código>`. Um “não” de frase inteira cancela; qualquer
   outra frase é assunto novo: **ela descarta o plano que esperava** e vira um pedido novo.
-- **Comandos longos** (mais de 200 caracteres no total, ou com quebra de linha) não
-  cabem no aviso: ele mostra o início (cortado num ponto seguro), o tamanho e quantas
-  linhas ficaram de fora, o botão *Confirmar* fica desabilitado e o “sim” por voz é
-  recusado. A própria mensagem do aviso traz um código de 12 caracteres e o que digitar:
+- **Comandos longos** (mais de 200 caracteres no total, com quebra de linha ou mais de
+  8 ações) não cabem no aviso: ele mostra o início (cortado num ponto seguro), o tamanho
+  e quantas linhas ficaram de fora, e o botão *Confirmar* fica desabilitado. A própria
+  mensagem do aviso traz um código de 12 caracteres e o que digitar:
   `omarvox pendente` (imprime o texto inteiro) e depois `omarvox confirmar --hash
   <código>`. Caracteres que se escondem no texto (controle, bidi, largura zero, espaços
   incomuns, marcas de combinação) aparecem como `\u{hex}`; comando com caracteres não
@@ -123,10 +128,10 @@ pelo nome, abrir um endereço `http(s)` e os comandos fixos do próprio Omarvox
   | `0` | executado |
   | `1` | a execução falhou |
   | `2` | uso inválido |
-  | `3` | ainda aguarda: comando longo, falta o código do `--hash` ou ele está errado |
+  | `3` | ainda aguarda: falta o código do `--hash` ou ele está curto demais |
   | `4` | bloqueado pelo guard agora |
   | `5` | ocupado: outro pedido em andamento |
-  | `6` | recusado: expirado (mais de 2 minutos) ou adulterado |
+  | `6` | recusado: expirado (mais de 2 minutos), adulterado ou `--hash` não confere |
   | `7` | nada aguardando confirmação |
 
 - **Um turno por vez.** A voz, o `omarvox texto` e o `omarvox confirmar` pegam o mesmo

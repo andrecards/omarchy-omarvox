@@ -32,6 +32,7 @@ from . import agent
 TTL = 120          # segundos que um plano pode esperar confirmação
 SKEW = 5           # folga de relógio: `criado` até 5 s no futuro ainda vale
 SHOW_LIMIT = 200   # caracteres de comando que cabem inteiros no aviso
+SHOW_ACTIONS = 8   # máximo de ações que a ilha exibe de uma vez
 PREVIEW = 200      # quanto do início de um comando longo o aviso mostra
 MIN_PROOF = 12     # dígitos do hash que provam que o usuário abriu o detalhe
 COMMAND_KINDS = ("comando", "terminal")
@@ -100,10 +101,12 @@ def preview(text):
 
 
 def is_long(actions):
-    """Longo demais para o aviso mostrar inteiro (ou com quebra de linha): só se
-    confirma depois de abrir o detalhe completo (`omarvox pendente`)."""
+    """Longo demais para o aviso mostrar inteiro (muitos caracteres, quebra de linha ou
+    mais ações do que a ilha exibe): só se confirma depois de abrir `omarvox pendente`."""
     commands = [c for c in map(command_of, actions) if c is not None]
-    return sum(len(c) for c in commands) > SHOW_LIMIT or any("\n" in c for c in commands)
+    return (len(actions) > SHOW_ACTIONS
+            or sum(len(c) for c in commands) > SHOW_LIMIT
+            or any("\n" in c for c in commands))
 
 
 def total_size(actions):

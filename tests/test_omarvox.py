@@ -328,6 +328,10 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.state.read()["fase"], "confirmar")
         self.assertEqual(self.ran, [])
         self.pipeline.handle_text("sim")
+        self.assertEqual(self.ran, [])
+        self.assertEqual(self.state.read()["fase"], "confirmar")
+        code = self.state.read()["confirm_hash"]
+        self.assertEqual(self.pipeline.confirm(proof=code), self.pipeline.OK)
         self.assertEqual(self.ran, [action])
         self.assertEqual(self.state.read()["fase"], "concluido")
 
