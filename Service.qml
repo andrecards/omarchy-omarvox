@@ -50,9 +50,10 @@ Item {
     omarvox.run(["fechar"])
   }
 
-  // Comando de shell a confirmar: o texto exato vem do Python em `comando` (só com
-  // invisíveis escritos como \u{..}). O que a IA escreveu em `descricao` é só um rótulo.
+  // Elegibilidade de confirmação no overlay calculada sobre o plano completo no backend
+  // (confirmLong / hiddenActions / confirmOverlayAllowed), com checagem extra nas ações visíveis.
   readonly property bool hasLongCommand: {
+    if (omarvox.confirmLong || omarvox.hiddenActions > 0 || !omarvox.confirmOverlayAllowed) return true
     for (var i = 0; i < omarvox.actions.length; i++)
       if (omarvox.actions[i] && omarvox.actions[i].longo === true) return true
     return false
@@ -321,10 +322,10 @@ Item {
 
           Button {
             visible: root.phase === "confirmar"
-            enabled: !root.hasLongCommand && omarvox.confirmHash !== ""  // longo: o código e o comando a digitar estão na mensagem acima
+            enabled: omarvox.confirmOverlayAllowed && !root.hasLongCommand && omarvox.confirmHash !== ""  // longo ou truncado: revisar em `omarvox pendente` e confirmar no terminal
             bordered: true
             text: strings.t("action.confirm")
-            onClicked: omarvox.run(["confirmar", "--hash", omarvox.confirmHash])
+            onClicked: omarvox.run(["confirmar", "--hash", omarvox.confirmHash, "--overlay"])
           }
           Button {
             visible: root.phase === "perguntar"
